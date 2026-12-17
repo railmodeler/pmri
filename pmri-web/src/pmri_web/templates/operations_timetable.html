@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Timetable — Operations Pro{% endblock %}
+{% block title %}Timetable — Operations{% endblock %}
 {% block content %}
 {% set qs_type = ("&type=" ~ type_filter) if type_filter else "" %}
 <h2 class="no-print">Timetable</h2>
 <p class="no-print row" style="gap:1rem;flex-wrap:wrap;align-items:baseline">
-  <a href="/operations">&larr; Operations Pro</a>
+  <a href="/operations">&larr; Operations</a>
   <button type="button" onclick="window.print()">Print</button>
   <label style="display:inline-flex;align-items:center;gap:0.25rem">
     <input type="checkbox" data-role="tt-12h" /> 12-hour

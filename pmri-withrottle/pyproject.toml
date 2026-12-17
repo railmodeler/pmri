@@ -4,12 +4,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pmri-withrottle"
-version = "0.1.15"
+version = "0.1.17-dev"
 description = "WiThrottle TCP server â€” Engine Driver / WiThrottle iOS compatibility for pmri-server"
 requires-python = ">=3.12"
 dependencies = [
-    "pmri-core==0.1.15",
-    "pmri-server==0.1.15",
+    "pmri-core==0.1.17-dev",
+    "pmri-server==0.1.17-dev",
 ]
 
 [project.optional-dependencies]

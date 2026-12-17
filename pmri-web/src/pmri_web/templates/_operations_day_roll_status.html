@@ -1,0 +1,35 @@
+<dl class="grid-form" style="margin:0">
+  <dt>Operating day</dt>
+  <dd>
+    <strong>{{ day_roll_status.operatingDate or "—" }}</strong>
+    {% if day_roll_status.dayOfWeek %}
+    <span class="muted small">({{ day_roll_status.dayOfWeek }})</span>
+    {% endif %}
+  </dd>
+  <dt>Cars</dt>
+  <dd>
+    {{ day_roll_status.carCount }}
+    <span class="muted small">
+      ({{ day_roll_status.fullCount }} full,
+       {{ day_roll_status.emptyCount }} empty)
+    </span>
+  </dd>
+  <dt>Freight waybills</dt>
+  <dd>
+    {{ day_roll_status.waybillCount }}
+    <span class="muted small">
+      ({{ day_roll_status.waybillsAssigned }} bound to cars)
+    </span>
+  </dd>
+</dl>
+{% if day_roll_result %}
+<p class="muted small" style="margin-top:0.5rem">
+  Last advance: +{{ day_roll_result.daysAdvanced }} day(s) →
+  {{ day_roll_result.operatingDate }}
+  ({{ day_roll_result.carsAged }} cars aged,
+   {{ day_roll_result.emptyToFull }} E→F,
+   {{ day_roll_result.fullToEmpty }} F→E,
+   {{ day_roll_result.shipmentsRefilled }} shipments refilled,
+   {{ day_roll_result.trainsReset | length }} train(s) reset).
+</p>
+{% endif %}

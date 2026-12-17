@@ -12,6 +12,10 @@
   <td><input type="text" name="model" value="{{ _e.model }}" style="width:8em" /></td>
   <td><input type="text" name="type" value="{{ _e.type }}" style="width:7em" /></td>
   <td><input type="text" name="length" value="{{ _e.length }}" style="width:5em" /></td>
+  <td><input type="number" name="maxPullWeightTons"
+             value="{{ _e.max_pull_weight_tons }}" min="0" max="99999"
+             style="width:7em" placeholder="—"
+             title="Max train weight this locomotive can pull, in tons." /></td>
   <td>
     <select name="locationId" style="width:12em">
       <option value="">(none)</option>

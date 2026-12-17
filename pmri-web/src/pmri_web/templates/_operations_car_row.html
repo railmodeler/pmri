@@ -12,6 +12,7 @@
     <button type="button"
             hx-get="/operations/cars/{{ _c.id }}/edit"
             hx-target="closest tr" hx-swap="outerHTML">Edit</button>
+    <a class="button" href="/operations/cars/{{ _c.id }}/details">Details</a>
     <button class="danger"
             hx-delete="/operations/cars/{{ _c.id }}"
             hx-target="#operations-cars-table" hx-swap="outerHTML"

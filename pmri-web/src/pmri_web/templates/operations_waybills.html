@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Freight waybills — Operations{% endblock %}
+{% block content %}
+<h2>Freight waybills</h2>
+<p><a href="/operations">&larr; Operations</a></p>
+
+<div class="card">
+  <h3>Add a freight waybill</h3>
+  <p class="muted small" style="margin-top:-0.4rem">
+    A freight waybill is a template in the library. At least one of
+    To Station / From Station must be a defined station; the other
+    may be "off-railroad" free text. Route uses pipe-separated
+    stations with <code>*</code> for anywhere.
+  </p>
+  <form hx-post="/operations/waybills/create"
+        hx-target="#operations-waybills-table" hx-swap="outerHTML"
+        class="row" style="gap:0.5rem; flex-wrap:wrap; align-items:baseline">
+    <label>ID
+      <input type="text" name="id" required pattern="[A-Za-z0-9_.:-]+"
+             placeholder="wb-001" style="width:9em" /></label>
+    <label>From station
+      <select name="fromStation" style="width:10em"
+              onchange="_wbQuickToggle('qc-from-free', this)">
+        <option value="" selected>(off-railroad)</option>
+        {% for s in (stations or []) %}
+        <option value="{{ s.id }}">{{ s.name or s.id }}</option>
+        {% endfor %}
+      </select>
+      <input type="text" id="qc-from-free" name="fromStationFree"
+             placeholder="or free text..." style="width:10em" /></label>
+    <label>To station
+      <select name="toStation" style="width:10em"
+              onchange="_wbQuickToggle('qc-to-free', this)">
+        <option value="" selected>(off-railroad)</option>
+        {% for s in (stations or []) %}
+        <option value="{{ s.id }}">{{ s.name or s.id }}</option>
+        {% endfor %}
+      </select>
+      <input type="text" id="qc-to-free" name="toStationFree"
+             placeholder="or free text..." style="width:10em" /></label>
+    <script>
+      function _wbQuickToggle(freeId, sel) {
+        const free = document.getElementById(freeId);
+        free.disabled = !!sel.value;
+        free.style.opacity = sel.value ? '0.5' : '';
+      }
+    </script>
+    <label>Car type
+      <select name="carType" style="width:10em">
+        <option value="">(unset)</option>
+        {% for t, _in_roster in (car_types_catalog or []) %}
+        <option value="{{ t }}">{{ t }}</option>
+        {% endfor %}
+      </select></label>
+    <label>Commodity
+      <select name="commodityId">
+        <option value="">(none)</option>
+        {% for c in (commodities or []) %}
+        <option value="{{ c.id }}">{{ c.name or c.id }}</option>
+        {% endfor %}
+      </select></label>
+    <button type="submit">Add</button>
+  </form>
+</div>
+
+<div class="card">
+  {% include "_operations_waybills_table.html" %}
+</div>
+{% endblock %}

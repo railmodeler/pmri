@@ -2442,3 +2442,353 @@ def test_create_car_fires_websocket_nudge(tmp_path: pathlib.Path) -> None:
             tc.post("/operations/cars/create", data={"id": "c1"})
             frame = json.loads(ws.receive_text())
     assert frame["topic"] == "operations-cars"
+
+
+# ----- commodities --------------------------------------------------------
+
+
+def test_commodities_page_renders_empty(tmp_path: pathlib.Path) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        r = tc.get("/operations/commodities")
+        r.raise_for_status()
+    assert "No commodities yet" in r.text
+
+
+def test_commodities_create_and_edit_round_trip(
+    tmp_path: pathlib.Path,
+) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        r = tc.post("/operations/commodities/create", data={
+            "id": "lumber", "name": "Lumber", "priority": "2",
+            "compatibleCarTypes": "Flat, Gondola",
+        })
+        r.raise_for_status()
+        assert 'data-commodity="lumber"' in r.text
+        assert "Lumber" in r.text
+        # Edit page re-renders stored types + priority.
+        r = tc.get("/operations/commodities/lumber/edit")
+        r.raise_for_status()
+        assert 'value="Flat"' in r.text
+        assert 'value="Gondola"' in r.text
+        assert 'value="2" selected' in r.text
+        # Save with an updated priority + extra car type.
+        r = tc.post("/operations/commodities/lumber/save", data={
+            "name": "Lumber",
+            "priority": "1",
+            "description": "fresh-milled",
+            "compatibleCarTypes": ["Flat", "Gondola", "Hopper"],
+        })
+        r.raise_for_status()
+    body = r.text
+    assert "fresh-milled" in body
+    assert "Hopper" in body
+
+
+def test_commodities_create_rejects_duplicate_id(
+    tmp_path: pathlib.Path,
+) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/commodities/create", data={"id": "c1"})
+        r = tc.post("/operations/commodities/create", data={"id": "c1"})
+    assert "already exists" in r.text
+
+
+def test_commodities_delete_drops_row(tmp_path: pathlib.Path) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/commodities/create", data={"id": "c1"})
+        r = tc.delete("/operations/commodities/c1")
+        r.raise_for_status()
+    assert 'data-commodity="c1"' not in r.text
+    assert "No commodities yet" in r.text
+
+
+def test_operations_home_lists_commodities_nav(
+    tmp_path: pathlib.Path,
+) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        r = tc.get("/operations")
+        r.raise_for_status()
+    assert 'href="/operations/commodities"' in r.text
+
+
+# ----- operations config --------------------------------------------------
+
+
+def test_operations_config_page_renders_defaults(
+    tmp_path: pathlib.Path,
+) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        r = tc.get("/operations/config")
+        r.raise_for_status()
+    body = r.text
+    assert 'value="1982"' in body
+    assert 'value="X"' in body
+    assert 'value="06:00"' in body
+
+
+def test_operations_config_save_round_trip(tmp_path: pathlib.Path) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        r = tc.post("/operations/config/save", data={
+            "operatingDate": "2026-12-13",
+            "defaultMaxTrainLength": "40",
+            "defaultMinTrainLength": "8",
+            "cabooseEraCutoffYear": "1982",
+            "extraNamePrefixString": "X",
+            "extraNameAffixMode": "suffix",
+            "extraPlaceholderDepartureTime": "07:00",
+        })
+        r.raise_for_status()
+    body = r.text
+    assert "Configuration saved" in body
+    assert 'value="2026-12-13"' in body
+    assert 'value="40"' in body
+    assert "suffix" in body
+
+
+def test_operations_config_shows_day_roll_status(
+    tmp_path: pathlib.Path,
+) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/config/save", data={
+            "operatingDate": "2026-12-14",
+        })
+        r = tc.get("/operations/config")
+        r.raise_for_status()
+    body = r.text
+    # Status surface shows the current date + car / waybill counts.
+    assert "2026-12-14" in body
+    assert "Operating day" in body
+    assert "Cars" in body
+    assert "Advance day" in body
+
+
+def test_operations_config_advance_day_button(tmp_path: pathlib.Path) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/config/save", data={
+            "operatingDate": "2026-12-14",
+        })
+        r = tc.post("/operations/config/advance-day", data={"days": "2"})
+        r.raise_for_status()
+    # Returned fragment carries the new date + the result summary.
+    body = r.text
+    assert "2026-12-16" in body
+    assert "+2 day" in body
+
+
+def test_operations_home_lists_config_nav(tmp_path: pathlib.Path) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        r = tc.get("/operations")
+        r.raise_for_status()
+    assert 'href="/operations/config"' in r.text
+
+
+# ----- Car details page --------------------------------------------------
+
+
+def test_car_details_page_round_trips_commodities_and_weights(
+    tmp_path: pathlib.Path,
+) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/stations/create", data={
+            "id": "oak", "name": "Oakland",
+        })
+        tc.post("/operations/commodities/create", data={
+            "id": "lumber", "name": "Lumber", "priority": "2",
+        })
+        tc.post("/operations/commodities/create", data={
+            "id": "coal", "name": "Coal", "priority": "1",
+        })
+        tc.post("/operations/cars/create", data={
+            "id": "c1", "roadName": "SP", "roadNumber": "100",
+            "type": "Flat",
+        })
+        # Save the extended fields via the details page.
+        r = tc.post("/operations/cars/c1/details/save", data={
+            "roadName": "SP", "roadNumber": "100", "type": "Flat",
+            "length": "40", "load": "E",
+            "emptyWeightLbs": "35000", "loadedWeightLbs": "140000",
+            "homeStation": "oak", "timeAtLocation": "2",
+            "allowAnyCommodity": "",
+            "allowedCommodities": ["lumber", "coal"],
+        })
+        r.raise_for_status()
+        # Re-fetch details page: fields re-populate.
+        r = tc.get("/operations/cars/c1/details")
+        r.raise_for_status()
+    body = r.text
+    assert 'value="35000"' in body
+    assert 'value="140000"' in body
+    assert 'value="2"' in body
+    # Home station is a select with the oak option selected.
+    assert 'value="oak" selected' in body
+    # Both commodities listed as selected.
+    assert body.count('value="lumber" selected') >= 1
+    assert body.count('value="coal" selected') >= 1
+
+
+def test_freight_waybill_free_text_station(tmp_path: pathlib.Path) -> None:
+    """Off-railroad origin: user picks (off-railroad) and types a free
+    name; the save collapses fromStationFree into fromStation."""
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/stations/create", data={
+            "id": "C", "name": "Charlie",
+        })
+        tc.post("/operations/locations/create", data={
+            "id": "C-depot", "name": "Depot",
+            "stationId": "C", "kind": "spur",
+        })
+        tc.post("/operations/waybills/create", data={
+            "id": "wb-ft", "toStation": "C",
+            "fromStation": "", "fromStationFree": "Chicago",
+            "consignee": "C-depot",
+        })
+        r = tc.get("/operations/waybills/wb-ft/edit")
+        r.raise_for_status()
+    body = r.text
+    assert 'id="wb-from-station-free"' in body
+    assert 'value="Chicago"' in body
+
+
+def test_freight_waybill_route_select_uses_ids(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The route editor is a station-id select; the Edit page shows
+    the station names, and saving sends ids. Validation passes
+    because the stored ids match toStation."""
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/stations/create", data={
+            "id": "S-1", "name": "Durango",
+        })
+        tc.post("/operations/stations/create", data={
+            "id": "S-2", "name": "Alamosa",
+        })
+        tc.post("/operations/locations/create", data={
+            "id": "S-2-yard", "name": "Alamosa Yard",
+            "stationId": "S-2", "kind": "yard",
+        })
+        tc.post("/operations/locations/create", data={
+            "id": "S-1-mill", "name": "Durango Mill",
+            "stationId": "S-1", "kind": "spur",
+        })
+        r = tc.post("/operations/waybills/create", data={
+            "id": "wb-2", "fromStation": "", "fromStationFree": "Elsewhere",
+            "toStation": "S-1", "consignee": "S-1-mill",
+        })
+        r.raise_for_status()
+        # Save the route via /save (dropdowns submit ids).
+        r = tc.post("/operations/waybills/wb-2/save", data={
+            "fromStation": "", "fromStationFree": "Elsewhere",
+            "toStation": "S-1", "consignee": "S-1-mill",
+            "route": ["*", "S-2", "S-1"],
+        })
+        r.raise_for_status()
+        r = tc.get("/operations/waybills/wb-2/edit")
+        r.raise_for_status()
+    body = r.text
+    # Station names are rendered in the route dropdown's options.
+    assert ">Durango<" in body
+    assert ">Alamosa<" in body
+
+
+def test_freight_waybill_table_shows_commodity_name(
+    tmp_path: pathlib.Path,
+) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/stations/create", data={"id": "A", "name": "Alpha"})
+        tc.post("/operations/stations/create", data={"id": "C", "name": "Charlie"})
+        tc.post("/operations/commodities/create", data={
+            "id": "lumber", "name": "Lumber", "priority": "2",
+        })
+        tc.post("/operations/waybills/create", data={
+            "id": "wb-3", "fromStation": "A", "toStation": "C",
+            "commodityId": "lumber",
+        })
+        r = tc.get("/operations/waybills")
+        r.raise_for_status()
+    # Name appears in the commodity column, not the id.
+    body = r.text
+    assert ">Lumber<" in body
+
+
+def test_freight_waybills_page_round_trip(tmp_path: pathlib.Path) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/stations/create", data={
+            "id": "A", "name": "Alpha",
+        })
+        tc.post("/operations/stations/create", data={
+            "id": "C", "name": "Charlie",
+        })
+        tc.post("/operations/locations/create", data={
+            "id": "A-mill", "name": "Mill", "stationId": "A",
+        })
+        tc.post("/operations/locations/create", data={
+            "id": "C-depot", "name": "Depot", "stationId": "C",
+        })
+        r = tc.post("/operations/waybills/create", data={
+            "id": "wb-1", "fromStation": "A", "toStation": "C",
+            "shipper": "A-mill", "consignee": "C-depot",
+            "carType": "Boxcar",
+        })
+        r.raise_for_status()
+        assert 'data-waybill="wb-1"' in r.text
+        r = tc.get("/operations/waybills/wb-1/edit")
+        r.raise_for_status()
+    body = r.text
+    assert 'value="A"' in body and 'value="C"' in body
+
+
+def test_empty_car_bill_create_and_list(tmp_path: pathlib.Path) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/stations/create", data={
+            "id": "A", "name": "Alpha",
+        })
+        tc.post("/operations/locations/create", data={
+            "id": "A-yard", "name": "Alpha Yard",
+            "stationId": "A", "kind": "yard",
+        })
+        r = tc.post("/operations/empty-car-bills/create", data={
+            "id": "home-A", "kind": "ForHome", "stationId": "A",
+        })
+        r.raise_for_status()
+        assert 'data-template="home-A"' in r.text
+        # A second ForLoading template would be rejected; verify.
+        tc.post("/operations/empty-car-bills/create", data={
+            "id": "ship", "kind": "ForLoading",
+        })
+        r = tc.post("/operations/empty-car-bills/create", data={
+            "id": "ship-2", "kind": "ForLoading",
+        })
+        assert "already exists" in r.text.lower() or "forloading" in r.text.lower()
+
+
+def test_car_details_page_accepts_allow_any(tmp_path: pathlib.Path) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/cars/create", data={
+            "id": "c1", "roadName": "SP",
+        })
+        r = tc.post("/operations/cars/c1/details/save", data={
+            "roadName": "SP", "allowAnyCommodity": "true",
+            "allowedCommodities": [],
+        })
+        r.raise_for_status()
+        r = tc.get("/operations/cars/c1/details")
+        r.raise_for_status()
+    assert 'name="allowAnyCommodity" value="true"' in r.text
+    assert "checked" in r.text

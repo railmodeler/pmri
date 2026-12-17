@@ -1,0 +1,32 @@
+<table id="operations-commodities-table"
+       hx-get="/operations/commodities/refresh"
+       hx-trigger="pmri:operations-commodities from:body"
+       hx-target="#operations-commodities-table" hx-swap="outerHTML">
+  <thead>
+    <tr><th>Name</th><th>Priority</th><th>Car types</th>
+        <th>Description</th><th>Actions</th></tr>
+  </thead>
+  <tbody>
+    {% if create_error %}
+    <tr><td colspan="5" class="danger">{{ create_error }}</td></tr>
+    {% endif %}
+    {% for c in commodities %}
+    <tr data-commodity="{{ c.id }}">
+      <td>{{ c.name or c.id }}</td>
+      <td class="mono">{{ c.priority or "—" }}</td>
+      <td class="small">{{ c.compatible_car_types|join(", ") or "—" }}</td>
+      <td class="small">{{ c.description }}</td>
+      <td>
+        <a href="/operations/commodities/{{ c.id }}/edit" class="button">Edit</a>
+        <button class="danger"
+                hx-delete="/operations/commodities/{{ c.id }}"
+                hx-target="#operations-commodities-table" hx-swap="outerHTML"
+                hx-confirm="Delete commodity {{ c.name or c.id }}?">Delete</button>
+      </td>
+    </tr>
+    {% endfor %}
+    {% if not commodities %}
+    <tr><td colspan="5" class="muted">No commodities yet — add one above.</td></tr>
+    {% endif %}
+  </tbody>
+</table>

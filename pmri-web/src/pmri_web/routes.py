@@ -2157,6 +2157,80 @@ def install_template_routes(
             request, "_operations_cars_table.html", ctx,
         )
 
+    @app.get(
+        "/operations/cars/{car_id}/details", response_class=HTMLResponse,
+    )
+    async def operations_cars_details(
+        request: Request, car_id: str,
+    ) -> Any:
+        from pmri_core.persistence.operations_xml import (  # noqa: PLC0415
+            Car, Commodity, Location, Station,
+        )
+        row = await _dispatch(
+            handle, type="operations-cars", method="get", data={"id": car_id},
+        )
+        [car] = _ops_rosters_project([row], Car)
+        locations = _ops_rosters_project(
+            await _dispatch(
+                handle, type="operations-locations", method="list",
+            ),
+            Location,
+        )
+        stations = _ops_rosters_project(
+            await _dispatch(
+                handle, type="operations-stations", method="list",
+            ),
+            Station,
+        )
+        commodities = _ops_rosters_project(
+            await _dispatch(
+                handle, type="operations-commodities", method="list",
+            ),
+            Commodity,
+        )
+        return templates.TemplateResponse(
+            request, "operations_car_details.html",
+            _base_context(handle, "operations") | {
+                "car": car,
+                "locations": locations,
+                "stations": stations,
+                "commodities": commodities,
+                "car_types_catalog": await _ops_car_types_catalog(),
+            },
+        )
+
+    @app.post(
+        "/operations/cars/{car_id}/details/save",
+        response_class=HTMLResponse,
+    )
+    async def operations_cars_details_save(
+        request: Request, car_id: str,
+    ) -> Any:
+        form = await request.form()
+        payload: dict[str, Any] = {"id": car_id}
+        commodity_ids: list[str] = []
+        for k, v in form.multi_items():
+            if k == "id":
+                continue
+            if k == "allowedCommodities":
+                if str(v).strip():
+                    commodity_ids.append(str(v).strip())
+            else:
+                payload[k] = str(v)
+        payload["allowedCommodities"] = commodity_ids
+        if "allowAnyCommodity" not in payload:
+            # Unchecked checkboxes aren't included; persist as empty.
+            payload["allowAnyCommodity"] = ""
+        await _dispatch(
+            handle, type="operations-cars", method="put", data=payload,
+        )
+        _nudge("operations-cars")
+        ctx = await _fetch_cars_context()
+        return templates.TemplateResponse(
+            request, "operations_cars.html",
+            _base_context(handle, "operations") | ctx,
+        )
+
     # ---- engines ----
     async def _fetch_engines_context() -> dict[str, Any]:
         """Common context for the engines list + its refresh fragment.
@@ -2485,7 +2559,7 @@ def install_template_routes(
         request: Request, location_id: str,
     ) -> Any:
         from pmri_core.persistence.operations_xml import (  # noqa: PLC0415
-            Location, Station,
+            Commodity, Location, Station,
         )
         row = await _dispatch(
             handle, type="operations-locations", method="get",
@@ -2509,6 +2583,10 @@ def install_template_routes(
             handle, type="operations-stations", method="list",
         )
         stations = _ops_rosters_project(station_rows, Station)
+        commodity_rows = await _dispatch(
+            handle, type="operations-commodities", method="list",
+        )
+        commodities = _ops_rosters_project(commodity_rows, Commodity)
         return templates.TemplateResponse(
             request, "operations_location_edit.html",
             _base_context(handle, "operations") | {
@@ -2518,6 +2596,7 @@ def install_template_routes(
                 "dirs": dirs,
                 "car_types_catalog": await _ops_car_types_catalog(),
                 "stations": stations,
+                "commodities": commodities,
             },
         )
 
@@ -2534,15 +2613,21 @@ def install_template_routes(
         # Use ``multi_items`` so repeated keys don't collapse during the
         # dict comprehension (Starlette's ``form.items()`` dedupes).
         car_types = [str(v) for v in form.getlist("carType")]
+        commodities_out = [str(v) for v in form.getlist("commoditiesOut")]
+        commodities_in = [str(v) for v in form.getlist("commoditiesIn")]
         payload: dict[str, Any] = {}
         for k, v in form.multi_items():
-            if k == "carType" or k.startswith("dir_"):
+            if k in (
+                "carType", "commoditiesOut", "commoditiesIn",
+            ) or k.startswith("dir_"):
                 continue
             payload[k] = str(v)
         payload["id"] = location_id
         payload["dir"] = _coalesce_location_dir(form)
         _map_kind_to_ops(payload)
         payload["carTypes"] = car_types   # service layer accepts list
+        payload["commoditiesOut"] = commodities_out
+        payload["commoditiesIn"] = commodities_in
         await _dispatch(
             handle, type="operations-locations", method="put", data=payload,
         )
@@ -2688,6 +2773,665 @@ def install_template_routes(
         _nudge("operations-stations")
         return templates.TemplateResponse(
             request, "_operations_stations_table.html", ctx,
+        )
+
+    # ---- commodities ----
+    async def _fetch_commodities_context() -> dict[str, Any]:
+        """Common context for the commodities list + its refresh fragment."""
+        from pmri_core.persistence.operations_xml import (  # noqa: PLC0415
+            Commodity,
+        )
+        rows = await _dispatch(
+            handle, type="operations-commodities", method="list",
+        )
+        return {
+            "commodities": _ops_rosters_project(rows, Commodity),
+            "car_types_catalog": await _ops_car_types_catalog(),
+        }
+
+    @app.get("/operations/commodities", response_class=HTMLResponse)
+    async def operations_commodities_page(request: Request) -> Any:
+        ctx = await _fetch_commodities_context()
+        return templates.TemplateResponse(
+            request, "operations_commodities.html",
+            _base_context(handle, "operations") | ctx,
+        )
+
+    @app.get("/operations/commodities/refresh", response_class=HTMLResponse)
+    async def operations_commodities_refresh(request: Request) -> Any:
+        ctx = await _fetch_commodities_context()
+        return templates.TemplateResponse(
+            request, "_operations_commodities_table.html", ctx,
+        )
+
+    @app.post("/operations/commodities/create", response_class=HTMLResponse)
+    async def operations_commodities_create(request: Request) -> Any:
+        form = await request.form()
+        new_id = str(form.get("id") or "").strip()
+        existing = await _dispatch(
+            handle, type="operations-commodities", method="list",
+        )
+        if new_id and any((c.get("id") == new_id) for c in existing):
+            ctx = await _fetch_commodities_context()
+            return templates.TemplateResponse(
+                request, "_operations_commodities_table.html",
+                ctx | {"create_error": (
+                    f"Commodity id {new_id!r} already exists."
+                )},
+            )
+        payload: dict[str, Any] = {}
+        types: list[str] = []
+        for k, v in form.multi_items():
+            if k == "compatibleCarTypes":
+                if str(v).strip():
+                    types.append(str(v).strip())
+            elif v != "":
+                payload[k] = str(v)
+        if types:
+            payload["compatibleCarTypes"] = types
+        try:
+            await _dispatch(
+                handle, type="operations-commodities",
+                method="put", data=payload,
+            )
+        except HTTPException as exc:
+            ctx = await _fetch_commodities_context()
+            return templates.TemplateResponse(
+                request, "_operations_commodities_table.html",
+                ctx | {"create_error": exc.detail or "Invalid commodity."},
+            )
+        ctx = await _fetch_commodities_context()
+        _nudge("operations-commodities")
+        return templates.TemplateResponse(
+            request, "_operations_commodities_table.html", ctx,
+        )
+
+    @app.get(
+        "/operations/commodities/{commodity_id}/edit",
+        response_class=HTMLResponse,
+    )
+    async def operations_commodities_edit(
+        request: Request, commodity_id: str,
+    ) -> Any:
+        from pmri_core.persistence.operations_xml import (  # noqa: PLC0415
+            Commodity,
+        )
+        row = await _dispatch(
+            handle, type="operations-commodities", method="get",
+            data={"id": commodity_id},
+        )
+        [commodity] = _ops_rosters_project([row], Commodity)
+        return templates.TemplateResponse(
+            request, "operations_commodity_edit.html",
+            _base_context(handle, "operations") | {
+                "commodity": commodity,
+                "car_types_catalog": await _ops_car_types_catalog(),
+            },
+        )
+
+    @app.post(
+        "/operations/commodities/{commodity_id}/save",
+        response_class=HTMLResponse,
+    )
+    async def operations_commodities_save(
+        request: Request, commodity_id: str,
+    ) -> Any:
+        form = await request.form()
+        payload: dict[str, Any] = {"id": commodity_id}
+        types: list[str] = []
+        for k, v in form.multi_items():
+            if k == "id":
+                continue
+            if k == "compatibleCarTypes":
+                if str(v).strip():
+                    types.append(str(v).strip())
+            else:
+                payload[k] = str(v)
+        payload["compatibleCarTypes"] = types
+        await _dispatch(
+            handle, type="operations-commodities",
+            method="put", data=payload,
+        )
+        _nudge("operations-commodities")
+        ctx = await _fetch_commodities_context()
+        return templates.TemplateResponse(
+            request, "operations_commodities.html",
+            _base_context(handle, "operations") | ctx,
+        )
+
+    @app.delete(
+        "/operations/commodities/{commodity_id}",
+        response_class=HTMLResponse,
+    )
+    async def operations_commodities_delete(
+        request: Request, commodity_id: str,
+    ) -> Any:
+        try:
+            await _dispatch(
+                handle, type="operations-commodities", method="delete",
+                data={"id": commodity_id},
+            )
+        except HTTPException:
+            pass
+        ctx = await _fetch_commodities_context()
+        _nudge("operations-commodities")
+        return templates.TemplateResponse(
+            request, "_operations_commodities_table.html", ctx,
+        )
+
+    # ---- operations config (singleton) ----
+    async def _fetch_operations_config() -> Any:
+        from pmri_core.persistence.operations_xml import (  # noqa: PLC0415
+            OperationsConfig,
+        )
+        row = await _dispatch(
+            handle, type="operations-config", method="get",
+        )
+        [config] = _ops_rosters_project([row], OperationsConfig)
+        return config
+
+    async def _fetch_day_roll_status() -> dict[str, Any]:
+        try:
+            row = await _dispatch(
+                handle, type="operations-day-roll", method="get",
+            )
+        except HTTPException:
+            return {}
+        return dict(row)
+
+    @app.get("/operations/config", response_class=HTMLResponse)
+    async def operations_config_page(request: Request) -> Any:
+        config = await _fetch_operations_config()
+        status = await _fetch_day_roll_status()
+        return templates.TemplateResponse(
+            request, "operations_config.html",
+            _base_context(handle, "operations") | {
+                "config": config,
+                "day_roll_status": status,
+            },
+        )
+
+    @app.post(
+        "/operations/config/advance-day", response_class=HTMLResponse,
+    )
+    async def operations_config_advance_day(request: Request) -> Any:
+        form = await request.form()
+        try:
+            days = int(str(form.get("days") or "1").strip())
+        except ValueError:
+            days = 1
+        try:
+            result = await _dispatch(
+                handle, type="operations-day-roll", method="put",
+                data={"action": "advance", "days": days},
+            )
+        except HTTPException as exc:
+            status = await _fetch_day_roll_status()
+            return templates.TemplateResponse(
+                request, "_operations_day_roll_status.html", {
+                    "day_roll_status": status,
+                    "day_roll_result": None,
+                    "day_roll_error": exc.detail
+                    or "Day-roll failed.",
+                },
+            )
+        _nudge("operations-cars")
+        _nudge("operations-trains")
+        _nudge("operations-freight-waybills")
+        _nudge("operations-config")
+        status = await _fetch_day_roll_status()
+        return templates.TemplateResponse(
+            request, "_operations_day_roll_status.html", {
+                "day_roll_status": status,
+                "day_roll_result": result,
+            },
+        )
+
+    # ---- freight waybills ----
+    async def _fetch_waybills_context() -> dict[str, Any]:
+        from pmri_core.persistence.operations_xml import (  # noqa: PLC0415
+            Commodity, FreightWaybill, Location, Station,
+        )
+        rows = await _dispatch(
+            handle, type="operations-freight-waybills", method="list",
+        )
+        station_rows = await _dispatch(
+            handle, type="operations-stations", method="list",
+        )
+        commodity_rows = await _dispatch(
+            handle, type="operations-commodities", method="list",
+        )
+        location_rows = await _dispatch(
+            handle, type="operations-locations", method="list",
+        )
+        stations = _ops_rosters_project(station_rows, Station)
+        locations = _ops_rosters_project(location_rows, Location)
+        commodities = _ops_rosters_project(commodity_rows, Commodity)
+        return {
+            "waybills": _ops_rosters_project(rows, FreightWaybill),
+            "stations": stations,
+            "commodities": commodities,
+            "car_types_catalog": await _ops_car_types_catalog(),
+            "station_name_by_id": {s.id: s.name or s.id for s in stations},
+            "location_name_by_id": {l.id: l.name or l.id for l in locations},
+            "commodity_name_by_id": {
+                c.id: c.name or c.id for c in commodities
+            },
+        }
+
+    @app.get("/operations/waybills", response_class=HTMLResponse)
+    async def operations_waybills_page(request: Request) -> Any:
+        ctx = await _fetch_waybills_context()
+        return templates.TemplateResponse(
+            request, "operations_waybills.html",
+            _base_context(handle, "operations") | ctx,
+        )
+
+    @app.get("/operations/waybills/refresh", response_class=HTMLResponse)
+    async def operations_waybills_refresh(request: Request) -> Any:
+        ctx = await _fetch_waybills_context()
+        return templates.TemplateResponse(
+            request, "_operations_waybills_table.html", ctx,
+        )
+
+    @app.post("/operations/waybills/create", response_class=HTMLResponse)
+    async def operations_waybills_create(request: Request) -> Any:
+        form = await request.form()
+        new_id = str(form.get("id") or "").strip()
+        existing = await _dispatch(
+            handle, type="operations-freight-waybills", method="list",
+        )
+        if new_id and any((w.get("id") == new_id) for w in existing):
+            ctx = await _fetch_waybills_context()
+            return templates.TemplateResponse(
+                request, "_operations_waybills_table.html",
+                ctx | {"create_error": (
+                    f"Waybill id {new_id!r} already exists."
+                )},
+            )
+        payload: dict[str, Any] = {}
+        for k, v in form.multi_items():
+            if k in ("fromStationFree", "toStationFree"):
+                continue
+            if v != "":
+                payload[k] = str(v)
+        if not payload.get("fromStation"):
+            free = str(form.get("fromStationFree") or "").strip()
+            if free:
+                payload["fromStation"] = free
+        if not payload.get("toStation"):
+            free = str(form.get("toStationFree") or "").strip()
+            if free:
+                payload["toStation"] = free
+        try:
+            await _dispatch(
+                handle, type="operations-freight-waybills",
+                method="put", data=payload,
+            )
+        except HTTPException as exc:
+            ctx = await _fetch_waybills_context()
+            return templates.TemplateResponse(
+                request, "_operations_waybills_table.html",
+                ctx | {"create_error": exc.detail or "Invalid waybill."},
+            )
+        _nudge("operations-freight-waybills")
+        ctx = await _fetch_waybills_context()
+        return templates.TemplateResponse(
+            request, "_operations_waybills_table.html", ctx,
+        )
+
+    @app.get(
+        "/operations/waybills/{waybill_id}/edit",
+        response_class=HTMLResponse,
+    )
+    async def operations_waybills_edit(
+        request: Request, waybill_id: str,
+    ) -> Any:
+        from pmri_core.persistence.operations_xml import (  # noqa: PLC0415
+            Commodity, FreightWaybill, Location, Station,
+        )
+        row = await _dispatch(
+            handle, type="operations-freight-waybills", method="get",
+            data={"id": waybill_id},
+        )
+        [waybill] = _ops_rosters_project([row], FreightWaybill)
+        station_rows = await _dispatch(
+            handle, type="operations-stations", method="list",
+        )
+        commodity_rows = await _dispatch(
+            handle, type="operations-commodities", method="list",
+        )
+        location_rows = await _dispatch(
+            handle, type="operations-locations", method="list",
+        )
+        locations = _ops_rosters_project(location_rows, Location)
+        # Shape locations for the client-side filter: shipper /
+        # consignee dropdowns pull Spur locations at the chosen
+        # station out of this list.
+        locations_json = [
+            {
+                "id": l.id,
+                "name": l.name or l.id,
+                "kind": l.kind,
+                "station_id": l.station_id,
+            }
+            for l in locations
+        ]
+        return templates.TemplateResponse(
+            request, "operations_waybill_edit.html",
+            _base_context(handle, "operations") | {
+                "waybill": waybill,
+                "stations": _ops_rosters_project(station_rows, Station),
+                "commodities": _ops_rosters_project(commodity_rows, Commodity),
+                "car_types_catalog": await _ops_car_types_catalog(),
+                "locations_json": locations_json,
+            },
+        )
+
+    @app.post(
+        "/operations/waybills/{waybill_id}/save",
+        response_class=HTMLResponse,
+    )
+    async def operations_waybills_save(
+        request: Request, waybill_id: str,
+    ) -> Any:
+        form = await request.form()
+        route_entries = [str(v) for v in form.getlist("route")]
+        payload: dict[str, Any] = {"id": waybill_id}
+        for k, v in form.multi_items():
+            if k in (
+                "id", "route", "fromStationFree", "toStationFree",
+            ):
+                continue
+            payload[k] = str(v)
+        # Collapse the free-text station fallbacks. The dropdown
+        # submits "" when the user picked "(off-railroad)"; the
+        # paired free-text input carries whatever name they typed.
+        if not payload.get("fromStation"):
+            free = str(form.get("fromStationFree") or "").strip()
+            if free:
+                payload["fromStation"] = free
+        if not payload.get("toStation"):
+            free = str(form.get("toStationFree") or "").strip()
+            if free:
+                payload["toStation"] = free
+        payload["route"] = route_entries
+        try:
+            await _dispatch(
+                handle, type="operations-freight-waybills",
+                method="put", data=payload,
+            )
+        except HTTPException as exc:
+            from pmri_core.persistence.operations_xml import (  # noqa: PLC0415
+                Commodity, FreightWaybill, Location, Station,
+            )
+            row = await _dispatch(
+                handle, type="operations-freight-waybills", method="get",
+                data={"id": waybill_id},
+            )
+            [waybill] = _ops_rosters_project([row], FreightWaybill)
+            station_rows = await _dispatch(
+                handle, type="operations-stations", method="list",
+            )
+            commodity_rows = await _dispatch(
+                handle, type="operations-commodities", method="list",
+            )
+            location_rows = await _dispatch(
+                handle, type="operations-locations", method="list",
+            )
+            locations = _ops_rosters_project(location_rows, Location)
+            locations_json = [
+                {
+                    "id": l.id,
+                    "name": l.name or l.id,
+                    "kind": l.kind,
+                    "station_id": l.station_id,
+                }
+                for l in locations
+            ]
+            return templates.TemplateResponse(
+                request, "operations_waybill_edit.html",
+                _base_context(handle, "operations") | {
+                    "waybill": waybill,
+                    "stations": _ops_rosters_project(station_rows, Station),
+                    "commodities": _ops_rosters_project(commodity_rows, Commodity),
+                    "car_types_catalog": await _ops_car_types_catalog(),
+                    "locations_json": locations_json,
+                    "save_error": exc.detail or "Invalid waybill.",
+                },
+            )
+        _nudge("operations-freight-waybills")
+        ctx = await _fetch_waybills_context()
+        return templates.TemplateResponse(
+            request, "operations_waybills.html",
+            _base_context(handle, "operations") | ctx,
+        )
+
+    @app.delete(
+        "/operations/waybills/{waybill_id}",
+        response_class=HTMLResponse,
+    )
+    async def operations_waybills_delete(
+        request: Request, waybill_id: str,
+    ) -> Any:
+        try:
+            await _dispatch(
+                handle, type="operations-freight-waybills",
+                method="delete", data={"id": waybill_id},
+            )
+        except HTTPException:
+            pass
+        _nudge("operations-freight-waybills")
+        ctx = await _fetch_waybills_context()
+        return templates.TemplateResponse(
+            request, "_operations_waybills_table.html", ctx,
+        )
+
+    # ---- empty car bill templates ----
+    async def _fetch_empty_car_bills_context() -> dict[str, Any]:
+        from pmri_core.persistence.operations_xml import (  # noqa: PLC0415
+            EmptyCarBillTemplate, Location, Station,
+        )
+        rows = await _dispatch(
+            handle, type="operations-empty-car-bills", method="list",
+        )
+        station_rows = await _dispatch(
+            handle, type="operations-stations", method="list",
+        )
+        location_rows = await _dispatch(
+            handle, type="operations-locations", method="list",
+        )
+        stations = _ops_rosters_project(station_rows, Station)
+        locations = _ops_rosters_project(location_rows, Location)
+        return {
+            "templates": _ops_rosters_project(rows, EmptyCarBillTemplate),
+            "stations": stations,
+            "locations": locations,
+            "station_name_by_id": {s.id: s.name or s.id for s in stations},
+            "location_name_by_id": {l.id: l.name or l.id for l in locations},
+        }
+
+    @app.get("/operations/empty-car-bills", response_class=HTMLResponse)
+    async def operations_empty_car_bills_page(request: Request) -> Any:
+        ctx = await _fetch_empty_car_bills_context()
+        return templates.TemplateResponse(
+            request, "operations_empty_car_bills.html",
+            _base_context(handle, "operations") | ctx,
+        )
+
+    @app.get(
+        "/operations/empty-car-bills/refresh", response_class=HTMLResponse,
+    )
+    async def operations_empty_car_bills_refresh(request: Request) -> Any:
+        ctx = await _fetch_empty_car_bills_context()
+        return templates.TemplateResponse(
+            request, "_operations_empty_car_bills_table.html", ctx,
+        )
+
+    @app.post(
+        "/operations/empty-car-bills/create", response_class=HTMLResponse,
+    )
+    async def operations_empty_car_bills_create(request: Request) -> Any:
+        form = await request.form()
+        new_id = str(form.get("id") or "").strip()
+        existing = await _dispatch(
+            handle, type="operations-empty-car-bills", method="list",
+        )
+        if new_id and any((t.get("id") == new_id) for t in existing):
+            ctx = await _fetch_empty_car_bills_context()
+            return templates.TemplateResponse(
+                request, "_operations_empty_car_bills_table.html",
+                ctx | {"create_error": (
+                    f"Template id {new_id!r} already exists."
+                )},
+            )
+        payload = {k: str(v) for k, v in form.items() if v != ""}
+        try:
+            await _dispatch(
+                handle, type="operations-empty-car-bills",
+                method="put", data=payload,
+            )
+        except HTTPException as exc:
+            ctx = await _fetch_empty_car_bills_context()
+            return templates.TemplateResponse(
+                request, "_operations_empty_car_bills_table.html",
+                ctx | {"create_error": exc.detail or "Invalid template."},
+            )
+        _nudge("operations-empty-car-bills")
+        ctx = await _fetch_empty_car_bills_context()
+        return templates.TemplateResponse(
+            request, "_operations_empty_car_bills_table.html", ctx,
+        )
+
+    @app.get(
+        "/operations/empty-car-bills/{template_id}/edit",
+        response_class=HTMLResponse,
+    )
+    async def operations_empty_car_bills_edit(
+        request: Request, template_id: str,
+    ) -> Any:
+        from pmri_core.persistence.operations_xml import (  # noqa: PLC0415
+            EmptyCarBillTemplate, Location, Station,
+        )
+        row = await _dispatch(
+            handle, type="operations-empty-car-bills", method="get",
+            data={"id": template_id},
+        )
+        [template] = _ops_rosters_project([row], EmptyCarBillTemplate)
+        station_rows = await _dispatch(
+            handle, type="operations-stations", method="list",
+        )
+        location_rows = await _dispatch(
+            handle, type="operations-locations", method="list",
+        )
+        return templates.TemplateResponse(
+            request, "operations_empty_car_bill_edit.html",
+            _base_context(handle, "operations") | {
+                "template": template,
+                "stations": _ops_rosters_project(station_rows, Station),
+                "locations": _ops_rosters_project(location_rows, Location),
+            },
+        )
+
+    @app.post(
+        "/operations/empty-car-bills/{template_id}/save",
+        response_class=HTMLResponse,
+    )
+    async def operations_empty_car_bills_save(
+        request: Request, template_id: str,
+    ) -> Any:
+        form = await request.form()
+        payload: dict[str, Any] = {"id": template_id}
+        for k, v in form.multi_items():
+            if k == "id":
+                continue
+            payload[k] = str(v)
+        try:
+            await _dispatch(
+                handle, type="operations-empty-car-bills",
+                method="put", data=payload,
+            )
+        except HTTPException as exc:
+            from pmri_core.persistence.operations_xml import (  # noqa: PLC0415
+                EmptyCarBillTemplate, Location, Station,
+            )
+            row = await _dispatch(
+                handle, type="operations-empty-car-bills", method="get",
+                data={"id": template_id},
+            )
+            [template] = _ops_rosters_project([row], EmptyCarBillTemplate)
+            station_rows = await _dispatch(
+                handle, type="operations-stations", method="list",
+            )
+            location_rows = await _dispatch(
+                handle, type="operations-locations", method="list",
+            )
+            return templates.TemplateResponse(
+                request, "operations_empty_car_bill_edit.html",
+                _base_context(handle, "operations") | {
+                    "template": template,
+                    "stations": _ops_rosters_project(station_rows, Station),
+                    "locations": _ops_rosters_project(location_rows, Location),
+                    "save_error": exc.detail or "Invalid template.",
+                },
+            )
+        _nudge("operations-empty-car-bills")
+        ctx = await _fetch_empty_car_bills_context()
+        return templates.TemplateResponse(
+            request, "operations_empty_car_bills.html",
+            _base_context(handle, "operations") | ctx,
+        )
+
+    @app.delete(
+        "/operations/empty-car-bills/{template_id}",
+        response_class=HTMLResponse,
+    )
+    async def operations_empty_car_bills_delete(
+        request: Request, template_id: str,
+    ) -> Any:
+        try:
+            await _dispatch(
+                handle, type="operations-empty-car-bills",
+                method="delete", data={"id": template_id},
+            )
+        except HTTPException:
+            pass
+        _nudge("operations-empty-car-bills")
+        ctx = await _fetch_empty_car_bills_context()
+        return templates.TemplateResponse(
+            request, "_operations_empty_car_bills_table.html", ctx,
+        )
+
+    @app.post("/operations/config/save", response_class=HTMLResponse)
+    async def operations_config_save(request: Request) -> Any:
+        form = await request.form()
+        payload: dict[str, Any] = {k: str(v) for k, v in form.items()}
+        try:
+            await _dispatch(
+                handle, type="operations-config",
+                method="put", data=payload,
+            )
+        except HTTPException as exc:
+            config = await _fetch_operations_config()
+            status = await _fetch_day_roll_status()
+            return templates.TemplateResponse(
+                request, "operations_config.html",
+                _base_context(handle, "operations") | {
+                    "config": config,
+                    "day_roll_status": status,
+                    "save_error": exc.detail or "Invalid configuration.",
+                },
+            )
+        _nudge("operations-config")
+        config = await _fetch_operations_config()
+        status = await _fetch_day_roll_status()
+        return templates.TemplateResponse(
+            request, "operations_config.html",
+            _base_context(handle, "operations") | {
+                "config": config,
+                "day_roll_status": status,
+                "save_ok": True,
+            },
         )
 
     # ---- routes ----
@@ -3136,11 +3880,18 @@ def install_template_routes(
             {"id": c.id, "type": c.type, "label": _car_label(c)}
             for c in cars_catalog
         ]
+        all_trains = _ops_rosters_project(
+            await _dispatch(
+                handle, type="operations-trains", method="list",
+            ),
+            Train,
+        )
         return templates.TemplateResponse(
             request, "operations_train_edit.html",
             _base_context(handle, "operations") | {
                 "train": train,
                 "routes": routes,
+                "trains": all_trains,
                 "schedule_rows": schedule_rows,
                 "engine_roads": engine_roads,
                 "engine_models": engine_models,
@@ -3242,15 +3993,19 @@ def install_template_routes(
         # list before the generic loop, which would otherwise reduce
         # the repeats to just the last value.
         assigned_car_ids = form.getlist("assignedCarIds")
+        days_of_week = form.getlist("daysOfWeek")
         # ``redirectTo`` is a form-only marker set by the Build submit
         # button so a build-request still saves the train first; it
         # isn't part of the persisted payload.
         redirect_to = str(form.get("redirectTo") or "")
         for k, v in form.multi_items():
-            if k.startswith("stop_") or k in ("assignedCarIds", "redirectTo"):
+            if k.startswith("stop_") or k in (
+                "assignedCarIds", "daysOfWeek", "redirectTo",
+            ):
                 continue
             payload[k] = str(v)
         payload["assignedCarIds"] = assigned_car_ids
+        payload["daysOfWeek"] = days_of_week
         payload["id"] = train_id
         payload["stops"] = stops
         await _dispatch(

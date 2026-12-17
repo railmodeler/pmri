@@ -1,0 +1,230 @@
+{% extends "base.html" %}
+{% block title %}Edit waybill {{ waybill.id }} — Operations{% endblock %}
+{% block content %}
+<h2>Freight waybill: {{ waybill.id }}</h2>
+<p><a href="/operations/waybills">&larr; Freight waybills</a></p>
+
+{% if save_error %}
+<div class="card" style="border-left:4px solid var(--danger,#c33)">
+  <p class="danger">{{ save_error }}</p>
+</div>
+{% endif %}
+
+<form hx-post="/operations/waybills/{{ waybill.id }}/save"
+      hx-target="body" hx-swap="outerHTML"
+      hx-push-url="/operations/waybills">
+  <div class="card">
+    <h3>Endpoints</h3>
+    <p class="muted small" style="margin-top:-0.4rem">
+      Pick a defined station for an on-railroad endpoint, or
+      "(off-railroad)" + type a free-text name for staging / off-layout
+      origins. When the station has Spur locations, Shipper / Consignee
+      is a dropdown of those spurs; yard- or staging-only stations fall
+      back to free text.
+    </p>
+    {% set _station_ids = (stations or []) | map(attribute="id") | list %}
+    {% set _from_is_free = waybill.from_station and waybill.from_station not in _station_ids %}
+    {% set _to_is_free = waybill.to_station and waybill.to_station not in _station_ids %}
+    <div class="grid-form">
+      <label>From station
+        <select id="wb-from-station" name="fromStation"
+                onchange="toggleFromFree(); refreshShipperOptions()">
+          <option value="" {% if _from_is_free or not waybill.from_station %}selected{% endif %}>(off-railroad, type free text below)</option>
+          {% for s in (stations or []) %}
+          <option value="{{ s.id }}"
+                  {% if s.id == waybill.from_station %}selected{% endif %}>
+            {{ s.name or s.id }}
+          </option>
+          {% endfor %}
+        </select>
+        <input type="text" id="wb-from-station-free" name="fromStationFree"
+               value="{{ waybill.from_station if _from_is_free else '' }}"
+               placeholder="Chicago, Denver, ..."
+               style="width:14em;margin-top:0.25rem" /></label>
+      <label>To station
+        <select id="wb-to-station" name="toStation"
+                onchange="toggleToFree(); refreshConsigneeOptions()">
+          <option value="" {% if _to_is_free or not waybill.to_station %}selected{% endif %}>(off-railroad, type free text below)</option>
+          {% for s in (stations or []) %}
+          <option value="{{ s.id }}"
+                  {% if s.id == waybill.to_station %}selected{% endif %}>
+            {{ s.name or s.id }}
+          </option>
+          {% endfor %}
+        </select>
+        <input type="text" id="wb-to-station-free" name="toStationFree"
+               value="{{ waybill.to_station if _to_is_free else '' }}"
+               placeholder="Chicago, Denver, ..."
+               style="width:14em;margin-top:0.25rem" /></label>
+      <label>Shipper
+        <span id="wb-shipper-slot" data-selected="{{ waybill.shipper }}"></span></label>
+      <label>Consignee
+        <span id="wb-consignee-slot" data-selected="{{ waybill.consignee }}"></span></label>
+    </div>
+    <script>
+      // When the select has a station chosen, "fromStation" = that id
+      // (free-text input is disabled so it doesn't submit). When the
+      // select shows "(off-railroad)" with empty value, "fromStation"
+      // submits as "" and "fromStationFree" carries the free text --
+      // the route handler collapses them.
+      function _toggle(selId, freeId) {
+        const sel = document.getElementById(selId);
+        const free = document.getElementById(freeId);
+        if (sel.value) {
+          free.disabled = true;
+          free.style.opacity = '0.5';
+        } else {
+          free.disabled = false;
+          free.style.opacity = '';
+        }
+      }
+      function toggleFromFree() { _toggle('wb-from-station', 'wb-from-station-free'); }
+      function toggleToFree() { _toggle('wb-to-station', 'wb-to-station-free'); }
+      toggleFromFree();
+      toggleToFree();
+    </script>
+    <script id="wb-locations-json" type="application/json">{{ locations_json | tojson }}</script>
+    <script>
+      const _wbLocations = JSON.parse(
+        document.getElementById('wb-locations-json').textContent || '[]'
+      );
+      function _spurAt(stationId) {
+        return _wbLocations.filter(
+          (l) => l.station_id === stationId
+              && (l.kind || '').toLowerCase() === 'spur'
+        );
+      }
+      function _renderShipperOrConsignee(slot, fieldName, stationId, selected) {
+        const spurs = stationId ? _spurAt(stationId) : [];
+        slot.innerHTML = '';
+        if (spurs.length) {
+          const sel = document.createElement('select');
+          sel.name = fieldName;
+          sel.style.width = '14em';
+          const def = document.createElement('option');
+          def.value = ''; def.textContent = '(pick a location)';
+          sel.appendChild(def);
+          for (const l of spurs) {
+            const opt = document.createElement('option');
+            opt.value = l.id;
+            opt.textContent = l.name || l.id;
+            if (l.id === selected) opt.selected = true;
+            sel.appendChild(opt);
+          }
+          slot.appendChild(sel);
+        } else {
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.name = fieldName;
+          input.value = selected || '';
+          input.placeholder = stationId
+            ? '(no Spur locations at this station — free text)'
+            : '(free text, off-railroad)';
+          input.style.width = '14em';
+          slot.appendChild(input);
+        }
+      }
+      function refreshShipperOptions() {
+        const from = document.getElementById('wb-from-station').value;
+        const slot = document.getElementById('wb-shipper-slot');
+        _renderShipperOrConsignee(
+          slot, 'shipper', from, slot.dataset.selected || ''
+        );
+      }
+      function refreshConsigneeOptions() {
+        const to = document.getElementById('wb-to-station').value;
+        const slot = document.getElementById('wb-consignee-slot');
+        _renderShipperOrConsignee(
+          slot, 'consignee', to, slot.dataset.selected || ''
+        );
+      }
+      refreshShipperOptions();
+      refreshConsigneeOptions();
+    </script>
+  </div>
+
+  <div class="card">
+    <h3>Cargo</h3>
+    <div class="grid-form">
+      <label>Car type
+        <select name="carType" style="width:10em">
+          <option value="">(unset)</option>
+          {% for t, _in_roster in (car_types_catalog or []) %}
+          <option value="{{ t }}" {% if t == waybill.car_type %}selected{% endif %}>{{ t }}</option>
+          {% endfor %}
+        </select></label>
+      <label>Commodity
+        <select name="commodityId">
+          <option value="">(none)</option>
+          {% for c in (commodities or []) %}
+          <option value="{{ c.id }}"
+                  {% if c.id == waybill.commodity_id %}selected{% endif %}>
+            {{ c.name or c.id }}
+          </option>
+          {% endfor %}
+        </select></label>
+      <label>Currently assigned to car
+        <input type="text" name="assignedToCarId"
+               value="{{ waybill.assigned_to_car_id }}"
+               style="width:12em"
+               placeholder="(free)" /></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Route</h3>
+    <p class="muted small" style="margin-top:-0.4rem">
+      One entry per leg. Pick a defined station or <code>*</code>
+      (anywhere / staging). First entry must match From Station when
+      defined; last must match To Station when defined. The leg is
+      stored by station id; the dropdown displays the station name.
+    </p>
+    {% macro _route_select(entry) %}
+    <select name="route" style="width:12em">
+      <option value="*" {% if (not entry) or entry == "*" %}selected{% endif %}>* (anywhere)</option>
+      {% if entry and entry != "*" and entry not in _station_ids %}
+      <option value="{{ entry }}" selected>{{ entry }} (free text)</option>
+      {% endif %}
+      {% for s in (stations or []) %}
+      <option value="{{ s.id }}" {% if s.id == entry %}selected{% endif %}>{{ s.name or s.id }}</option>
+      {% endfor %}
+    </select>
+    {% endmacro %}
+    <div id="route-rows">
+      {% for entry in waybill.route %}
+      <div class="row" style="gap:0.5rem;margin-bottom:0.25rem">
+        {{ _route_select(entry) }}
+        <button type="button" onclick="this.parentElement.remove()">Remove</button>
+      </div>
+      {% endfor %}
+      {% if not waybill.route %}
+      <div class="row" style="gap:0.5rem;margin-bottom:0.25rem">
+        {{ _route_select("*") }}
+        <button type="button" onclick="this.parentElement.remove()">Remove</button>
+      </div>
+      {% endif %}
+    </div>
+    <button type="button" onclick="addRouteRow()">+ Add leg</button>
+    <script>
+      function addRouteRow() {
+        const c = document.getElementById('route-rows');
+        const template = c.lastElementChild.cloneNode(true);
+        const sel = template.querySelector('select');
+        if (sel) sel.value = '*';
+        c.appendChild(template);
+      }
+    </script>
+  </div>
+
+  <div class="card row" style="gap:0.5rem;align-items:baseline">
+    <button type="submit">Save</button>
+    <a href="/operations/waybills" class="button">Cancel</a>
+    <span style="margin-left:auto"></span>
+    <button type="button" class="danger"
+            hx-delete="/operations/waybills/{{ waybill.id }}"
+            hx-target="body" hx-swap="outerHTML"
+            hx-push-url="/operations/waybills"
+            hx-confirm="Delete waybill {{ waybill.id }}?">Delete waybill</button>
+  </div>
+</form>
+{% endblock %}

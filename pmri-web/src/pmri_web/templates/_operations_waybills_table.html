@@ -1,0 +1,39 @@
+<table id="operations-waybills-table"
+       hx-get="/operations/waybills/refresh"
+       hx-trigger="pmri:operations-freight-waybills from:body"
+       hx-target="#operations-waybills-table" hx-swap="outerHTML">
+  <thead>
+    <tr>
+      <th>ID</th><th>From → To</th><th>Shipper</th><th>Consignee</th>
+      <th>Car type</th><th>Commodity</th><th>Assigned</th><th>Actions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% if create_error %}
+    <tr><td colspan="8" class="danger">{{ create_error }}</td></tr>
+    {% endif %}
+    {% for w in waybills %}
+    <tr data-waybill="{{ w.id }}">
+      <td class="mono">{{ w.id }}</td>
+      <td>{{ (station_name_by_id or {}).get(w.from_station, w.from_station) or "—" }}
+          &rarr;
+          {{ (station_name_by_id or {}).get(w.to_station, w.to_station) or "—" }}</td>
+      <td class="small">{{ (location_name_by_id or {}).get(w.shipper, w.shipper) }}</td>
+      <td class="small">{{ (location_name_by_id or {}).get(w.consignee, w.consignee) }}</td>
+      <td class="mono">{{ w.car_type or "—" }}</td>
+      <td>{{ (commodity_name_by_id or {}).get(w.commodity_id, w.commodity_id) or "—" }}</td>
+      <td class="small mono">{{ w.assigned_to_car_id or "(free)" }}</td>
+      <td>
+        <a href="/operations/waybills/{{ w.id }}/edit" class="button">Edit</a>
+        <button class="danger"
+                hx-delete="/operations/waybills/{{ w.id }}"
+                hx-target="#operations-waybills-table" hx-swap="outerHTML"
+                hx-confirm="Delete waybill {{ w.id }}?">Delete</button>
+      </td>
+    </tr>
+    {% endfor %}
+    {% if not waybills %}
+    <tr><td colspan="8" class="muted">No waybills yet — add one above.</td></tr>
+    {% endif %}
+  </tbody>
+</table>

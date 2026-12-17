@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Commodities — Operations{% endblock %}
+{% block content %}
+<h2>Commodities</h2>
+<p><a href="/operations">&larr; Operations</a></p>
+
+<div class="card">
+  <h3>Add a commodity</h3>
+  <p class="muted small" style="margin-top:-0.4rem">
+    A commodity is a shippable good (lumber, grain, coal, auto parts).
+    Each commodity has a shipping priority and a list of car types that
+    can carry it. Commodities are referenced by cars, locations, and
+    freight waybills.
+  </p>
+  <form hx-post="/operations/commodities/create"
+        hx-target="#operations-commodities-table" hx-swap="outerHTML"
+        class="row" style="gap:0.5rem; flex-wrap:wrap; align-items:baseline">
+    <label>ID
+      <input type="text" name="id" required pattern="[A-Za-z0-9_.:-]+"
+             placeholder="lumber" style="width:8em" /></label>
+    <label>Name
+      <input type="text" name="name" placeholder="Lumber"
+             style="width:12em" /></label>
+    <label>Priority
+      <select name="priority">
+        <option value="">—</option>
+        <option value="1">1 (highest)</option>
+        <option value="2">2</option>
+        <option value="3">3</option>
+      </select></label>
+    <label>First car type
+      <select name="compatibleCarTypes" style="width:14em"
+              title="Pick one; add more on the Edit page.">
+        <option value="">(unset)</option>
+        {% for t, _in_roster in (car_types_catalog or []) %}
+        <option value="{{ t }}">{{ t }}</option>
+        {% endfor %}
+      </select></label>
+    <button type="submit">Add</button>
+  </form>
+</div>
+
+<div class="card">
+  {% include "_operations_commodities_table.html" %}
+</div>
+{% endblock %}

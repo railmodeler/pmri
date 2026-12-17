@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Edit station {{ station.name or station.id }} — Operations Pro{% endblock %}
+{% block title %}Edit station {{ station.name or station.id }} — Operations{% endblock %}
 {% block content %}
 <h2>Station: {{ station.name or station.id }}</h2>
 <p><a href="/operations/stations">&larr; Stations</a></p>
@@ -33,6 +33,11 @@
                value="{{ station.siding_capacity }}" min="0" max="999"
                style="width:6em" placeholder="—"
                title="Cars the passing siding holds; blank means no siding." /></label>
+      <label>Drop-off capacity
+        <input type="number" name="dropOffCapacity"
+               value="{{ station.drop_off_capacity }}" min="0" max="999"
+               style="width:6em" placeholder="—"
+               title="Subset of siding capacity reserved for through-freight drops; blank means none." /></label>
     </div>
   </div>
 

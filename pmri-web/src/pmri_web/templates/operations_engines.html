@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Engines — Operations Pro{% endblock %}
+{% block title %}Engines — Operations{% endblock %}
 {% block content %}
 <h2>Engines</h2>
-<p><a href="/operations">&larr; Operations Pro</a></p>
+<p><a href="/operations">&larr; Operations</a></p>
 
 <div class="card">
   <div class="row" style="justify-content:space-between;align-items:baseline;flex-wrap:wrap">
@@ -37,6 +37,10 @@
       <input type="text" name="type" placeholder="Steam" style="width:7em" /></label>
     <label>Length
       <input type="text" name="length" placeholder="100" style="width:5em" /></label>
+    <label>Max pull (tons)
+      <input type="number" name="maxPullWeightTons" placeholder="—"
+             min="0" max="99999" style="width:7em"
+             title="Max train weight this locomotive can pull." /></label>
     <label>Station
       <select name="locationId" style="width:12em">
         <option value="">(none)</option>

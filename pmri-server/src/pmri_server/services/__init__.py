@@ -36,11 +36,18 @@ from pmri_server.services.openlcb import OpenLcbCSService, OpenLcbService
 from pmri_server.services.oblock import OBlockService
 from pmri_server.services.operations import (
     OperationsCarsService,
+    OperationsCommoditiesService,
+    OperationsConfigService,
+    OperationsEmptyCarBillsService,
     OperationsEnginesService,
+    OperationsFreightWaybillsService,
     OperationsLocationsService,
     OperationsRoutesService,
     OperationsStationsService,
     OperationsTrainsService,
+)
+from pmri_server.services.operations_day_roll import (
+    OperationsDayRollService,
 )
 from pmri_server.services.panel import PanelService
 from pmri_server.services.panel_edit import PanelEditService
@@ -100,6 +107,11 @@ ALL_SERVICES = [
     OperationsStationsService,
     OperationsRoutesService,
     OperationsTrainsService,
+    OperationsCommoditiesService,
+    OperationsConfigService,
+    OperationsFreightWaybillsService,
+    OperationsEmptyCarBillsService,
+    OperationsDayRollService,
 ]
 
 
@@ -135,7 +147,12 @@ __all__ = [
     "OpenLcbCSService",
     "OpenLcbService",
     "OperationsCarsService",
+    "OperationsCommoditiesService",
+    "OperationsConfigService",
+    "OperationsDayRollService",
+    "OperationsEmptyCarBillsService",
     "OperationsEnginesService",
+    "OperationsFreightWaybillsService",
     "OperationsLocationsService",
     "OperationsRoutesService",
     "OperationsStationsService",

@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Edit commodity {{ commodity.name or commodity.id }} — Operations{% endblock %}
+{% block content %}
+<h2>Commodity: {{ commodity.name or commodity.id }}</h2>
+<p><a href="/operations/commodities">&larr; Commodities</a></p>
+
+<form hx-post="/operations/commodities/{{ commodity.id }}/save"
+      hx-target="body" hx-swap="outerHTML"
+      hx-push-url="/operations/commodities">
+  <div class="card">
+    <h3>Identity</h3>
+    <div class="grid-form">
+      <label>Name
+        <input type="text" name="name" value="{{ commodity.name }}" /></label>
+      <label>Priority
+        <select name="priority">
+          <option value="" {% if not commodity.priority %}selected{% endif %}>—</option>
+          <option value="1" {% if commodity.priority == "1" %}selected{% endif %}>1 (highest)</option>
+          <option value="2" {% if commodity.priority == "2" %}selected{% endif %}>2</option>
+          <option value="3" {% if commodity.priority == "3" %}selected{% endif %}>3</option>
+        </select></label>
+      <label style="grid-column:1/-1">Description
+        <input type="text" name="description" value="{{ commodity.description }}"
+               placeholder="Used in the Description of Articles box on the waybill." /></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Compatible car types</h3>
+    <p class="muted small" style="margin-top:-0.4rem">
+      One car type per row. The train builder uses this list to pick
+      which cars are eligible to carry this commodity. The list is
+      drawn from the car roster.
+    </p>
+    {% set _catalog_types = (car_types_catalog or []) | map(attribute=0) | list %}
+    <div id="car-types-rows">
+      {% for ct in commodity.compatible_car_types %}
+      <div class="row" style="gap:0.5rem;margin-bottom:0.25rem">
+        <select name="compatibleCarTypes" style="width:14em">
+          <option value="">(unset)</option>
+          {% if ct and ct not in _catalog_types %}
+          <option value="{{ ct }}" selected>{{ ct }} (not in roster)</option>
+          {% endif %}
+          {% for t, _in_roster in (car_types_catalog or []) %}
+          <option value="{{ t }}" {% if t == ct %}selected{% endif %}>{{ t }}</option>
+          {% endfor %}
+        </select>
+        <button type="button" onclick="this.parentElement.remove()">Remove</button>
+      </div>
+      {% endfor %}
+      <div class="row" style="gap:0.5rem;margin-bottom:0.25rem">
+        <select name="compatibleCarTypes" style="width:14em">
+          <option value="">(pick one)</option>
+          {% for t, _in_roster in (car_types_catalog or []) %}
+          <option value="{{ t }}">{{ t }}</option>
+          {% endfor %}
+        </select>
+        <button type="button" onclick="this.parentElement.remove()">Remove</button>
+      </div>
+    </div>
+    <button type="button" onclick="addCarTypeRow()">+ Add car type</button>
+    <script>
+      function addCarTypeRow() {
+        const container = document.getElementById('car-types-rows');
+        const template = container.lastElementChild.cloneNode(true);
+        const select = template.querySelector('select');
+        select.selectedIndex = 0;
+        container.appendChild(template);
+      }
+    </script>
+  </div>
+
+  <div class="card row" style="gap:0.5rem;align-items:baseline">
+    <button type="submit">Save</button>
+    <a href="/operations/commodities" class="button">Cancel</a>
+    <span style="margin-left:auto"></span>
+    <button type="button" class="danger"
+            hx-delete="/operations/commodities/{{ commodity.id }}"
+            hx-target="body" hx-swap="outerHTML"
+            hx-push-url="/operations/commodities"
+            hx-confirm="Delete commodity {{ commodity.name or commodity.id }}?">Delete commodity</button>
+  </div>
+</form>
+{% endblock %}

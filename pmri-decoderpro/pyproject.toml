@@ -4,12 +4,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pmri-decoderpro"
-version = "0.1.15"
+version = "0.1.17-dev"
 description = "DecoderPro â€” DCC decoder programming UI + catalog for the JMRI Python rewrite (Stage 8)."
 requires-python = ">=3.12"
 license = "GPL-2.0-or-later"
 dependencies = [
-    "pmri-core==0.1.15",
+    "pmri-core==0.1.17-dev",
     "pydantic>=2.7",
 ]
 

@@ -58,6 +58,11 @@ class Engine(_AttrModel):
     location_id: str = Field(alias="locationId", default="")
     model: str = ""
     consist: str = ""
+    # PMRI Phase A: max weight the locomotive can pull, in tons.
+    # Used by the train builder to cap total train weight.
+    max_pull_weight_tons: str = Field(
+        alias="maxPullWeightTons", default="",
+    )
 
 
 class Car(_AttrModel):
@@ -68,6 +73,25 @@ class Car(_AttrModel):
     length: str = ""
     location_id: str = Field(alias="locationId", default="")
     load: str = ""
+    # PMRI Phase A: waybill/commodity integration.
+    allowed_commodities: list[str] = Field(
+        alias="allowedCommodities", default_factory=list,
+    )
+    allow_any_commodity: str = Field(
+        alias="allowAnyCommodity", default="",
+    )
+    time_at_location: str = Field(
+        alias="timeAtLocation", default="",
+    )
+    empty_weight_lbs: str = Field(alias="emptyWeightLbs", default="")
+    loaded_weight_lbs: str = Field(alias="loadedWeightLbs", default="")
+    home_station: str = Field(alias="homeStation", default="")
+    # Phase B: when the car is empty, this is the id of the Empty Car
+    # Bill template (For Home or For Loading) that routes it. Cleared
+    # when the car flips to F and bound to a freight waybill instead.
+    empty_bill_template_id: str = Field(
+        alias="emptyBillTemplateId", default="",
+    )
 
 
 class Station(_AttrModel):
@@ -91,6 +115,9 @@ class Station(_AttrModel):
     comment: str = ""
     facilities: str = ""
     siding_capacity: str = Field(alias="sidingCapacity", default="")
+    # PMRI Phase A: subset of ``siding_capacity`` -- cars a through
+    # freight can drop here for later pickup. Blank = no drop-off.
+    drop_off_capacity: str = Field(alias="dropOffCapacity", default="")
     physical_location: str = Field(alias="physicalLocation", default="")
     division_id: str = Field(alias="divisionId", default="")
 
@@ -136,6 +163,21 @@ class Location(_AttrModel):
     length: str = ""
     station_id: str = Field(alias="stationId", default="")
     car_types: list[str] = Field(alias="carTypes", default_factory=list)
+    # PMRI Phase A: commodity-aware loading / unloading rules.
+    commodities_in: list[str] = Field(
+        alias="commoditiesIn", default_factory=list,
+    )
+    commodities_out: list[str] = Field(
+        alias="commoditiesOut", default_factory=list,
+    )
+    time_to_load: str = Field(alias="timeToLoad", default="")
+    time_to_unload: str = Field(alias="timeToUnload", default="")
+    # Waybill ids queued at this location for loading onto empty cars.
+    # Refilled randomly on day-roll; drained when a matching empty is
+    # spotted and the aging threshold is crossed.
+    new_shipments: list[str] = Field(
+        alias="newShipments", default_factory=list,
+    )
 
 
 class RouteLocation(_AttrModel):
@@ -305,6 +347,142 @@ class Train(_AttrModel):
     assigned_car_ids: list[str] = Field(
         alias="assignedCarIds", default_factory=list,
     )
+    # PMRI Phase A: operating-day scheduling + status machine.
+    #
+    # * ``days_of_week`` -- subset of ``M, Tu, W, Th, F, Sa, Su``.
+    #   Empty = runs daily. Stored as ``<runDay name="..."/>`` children.
+    # * ``status`` -- one of ``Pending`` (built but not released),
+    #   ``Ready`` (cleared to depart), ``Departed`` (left origin),
+    #   ``Arrived`` (reached destination). Set explicitly by the
+    #   Conductor via the Trains table.
+    # * ``actual_departure_time`` -- ``HH:MM`` 24h, stamped when the
+    #   Conductor marks the train Departed.
+    # * ``turn_source_train_id`` -- when set, this train is the Turn
+    #   of the named train: on day-roll its manifest is inherited
+    #   from the source train's arrived consist.
+    days_of_week: list[str] = Field(
+        alias="daysOfWeek", default_factory=list,
+    )
+    status: str = "Pending"
+    actual_departure_time: str = Field(
+        alias="actualDepartureTime", default="",
+    )
+    turn_source_train_id: str = Field(
+        alias="turnSourceTrainId", default="",
+    )
+
+
+class OperationsConfig(_AttrModel):
+    """Layout-wide Operations configuration (Phase A — Operations enhancement).
+
+    Singleton per profile. Persisted as ``<operationsConfig>`` on the
+    Operations.xml setup file (one row). All fields optional at the
+    model level; the web / service layers supply defaults where
+    required.
+
+    * ``operating_date`` -- ISO ``YYYY-MM-DD`` for the current day.
+      Drives day-of-week derivation and the state-machine aging.
+    * ``caboose_era_cutoff_year`` -- starting in this year the caboose
+      becomes optional on freight / mixed trains. Defaults to 1982.
+    * ``extra_name_prefix_string`` / ``extra_name_affix_mode`` --
+      govern the name an Extra gets built with
+      (``<prefix><loco#> <direction>`` or ``<loco#><suffix> <direction>``).
+    * ``default_max_train_length`` / ``default_min_train_length`` --
+      length-in-cars caps applied to freight / mixed trains when the
+      per-train override is blank.
+    * ``extra_placeholder_departure_time`` -- the placeholder depart
+      time written into an Extra's timetable row when it's built.
+      Format ``HH:MM`` 24-hour.
+    """
+
+    id: str = "operations-config"
+    operating_date: str = Field(alias="operatingDate", default="")
+    caboose_era_cutoff_year: str = Field(
+        alias="cabooseEraCutoffYear", default="1982",
+    )
+    extra_name_prefix_string: str = Field(
+        alias="extraNamePrefixString", default="X",
+    )
+    extra_name_affix_mode: str = Field(
+        alias="extraNameAffixMode", default="prefix",
+    )
+    default_max_train_length: str = Field(
+        alias="defaultMaxTrainLength", default="",
+    )
+    default_min_train_length: str = Field(
+        alias="defaultMinTrainLength", default="",
+    )
+    extra_placeholder_departure_time: str = Field(
+        alias="extraPlaceholderDepartureTime", default="06:00",
+    )
+
+
+class FreightWaybill(_AttrModel):
+    """A loaded-car shipment record (Phase A — Operations enhancement).
+
+    Each waybill is a template in the global library that gets bound
+    to a specific car when a shipment originates. Binding uses the
+    ``assigned_to_car_id`` field; a blank string means the waybill is
+    free to be assigned.
+
+    The ``route`` field is an ordered list of station ids with "*"
+    entries standing in for "anywhere" (staging). The first entry
+    matches ``from_station`` (or is "*" when staged); the last matches
+    ``to_station`` (or "*"). CSV encoding pipes them together:
+    ``*|*|B|C``.
+    """
+
+    id: str
+    to_station: str = Field(alias="toStation", default="")
+    from_station: str = Field(alias="fromStation", default="")
+    consignee: str = ""
+    shipper: str = ""
+    car_type: str = Field(alias="carType", default="")
+    commodity_id: str = Field(alias="commodityId", default="")
+    assigned_to_car_id: str = Field(alias="assignedToCarId", default="")
+    # Route entries. ``None`` means an "anywhere" slot (CSV "*");
+    # any other string is a station id.
+    route: list[str] = Field(default_factory=list)
+
+
+class EmptyCarBillTemplate(_AttrModel):
+    """A template for routing an empty car (Phase A — Operations enhancement).
+
+    Exactly one ``kind=ForLoading`` template exists (used to generate
+    an empty-car bill on demand for a shipping demand). One or more
+    ``kind=ForHome`` templates exist, keyed by the home station the
+    car returns to. A car's ``home_station`` picks the matching ForHome
+    template when it becomes empty; absent a match, one is chosen at
+    random.
+    """
+
+    id: str
+    kind: str = ""          # "ForLoading" | "ForHome"
+    station_id: str = Field(alias="stationId", default="")
+    location_id: str = Field(alias="locationId", default="")
+
+
+class Commodity(_AttrModel):
+    """A shippable commodity (Phase A — Operations enhancement).
+
+    Global registry shared by Car.allowed_commodities,
+    Location.commodities_in / commodities_out, and FreightWaybill.
+
+    * ``priority`` -- shipping priority, one of ``1`` / ``2`` / ``3``.
+      Priority 1 cars are serviced before 2 or 3 during train build.
+    * ``compatible_car_types`` -- many-to-many relation to car types;
+      stored on the commodity so "what can carry X" is a direct lookup.
+      Written as ``<carType name="..."/>`` children on the
+      ``<commodity>`` element.
+    """
+
+    id: str
+    name: str = ""
+    description: str = ""
+    priority: str = ""
+    compatible_car_types: list[str] = Field(
+        alias="compatibleCarTypes", default_factory=list,
+    )
 
 
 # ---- the OperationsFile wrapper --------------------------------------------
@@ -346,7 +524,16 @@ class OperationsFile:
         elem = self.root.find("cars")
         if elem is None:
             return []
-        return [_elem_to_model(c, Car) for c in elem.findall("car")]
+        out: list[Car] = []
+        for c in elem.findall("car"):
+            car = _elem_to_model(c, Car)
+            car.allowed_commodities = [
+                a.get("id", "")
+                for a in c.findall("allowedCommodity")
+                if a.get("id")
+            ]
+            out.append(car)
+        return out
 
     def locations(self) -> list[Location]:
         elem = self.root.find("locations")
@@ -356,6 +543,15 @@ class OperationsFile:
         for loc_el in elem.findall("location"):
             location = _elem_to_model(loc_el, Location)
             location.car_types = _read_car_types(loc_el)
+            location.commodities_in = _read_simple_id_list(
+                loc_el, "commoditiesIn", "commodity",
+            )
+            location.commodities_out = _read_simple_id_list(
+                loc_el, "commoditiesOut", "commodity",
+            )
+            location.new_shipments = _read_simple_id_list(
+                loc_el, "newShipments", "waybill",
+            )
             out.append(location)
         return out
 
@@ -394,7 +590,59 @@ class OperationsFile:
                 for c in t.findall("assignedCar")
                 if c.get("carId")
             ]
+            train.days_of_week = [
+                d.get("name", "")
+                for d in t.findall("runDay")
+                if d.get("name")
+            ]
             out.append(train)
+        return out
+
+    def freight_waybills(self) -> list[FreightWaybill]:
+        elem = self.root.find("freightWaybills")
+        if elem is None:
+            return []
+        out: list[FreightWaybill] = []
+        for w in elem.findall("freightWaybill"):
+            wb = _elem_to_model(w, FreightWaybill)
+            wb.route = [
+                rs.get("stationId") or "*"
+                for rs in w.findall("routeStop")
+            ]
+            out.append(wb)
+        return out
+
+    def empty_car_bill_templates(self) -> list[EmptyCarBillTemplate]:
+        elem = self.root.find("emptyCarBillTemplates")
+        if elem is None:
+            return []
+        return [
+            _elem_to_model(t, EmptyCarBillTemplate)
+            for t in elem.findall("emptyCarBillTemplate")
+        ]
+
+    def operations_config(self) -> OperationsConfig:
+        """Return the (single) ``<operationsConfig>`` entry, or a fresh
+        default when the section is missing. Only one row is persisted
+        -- the first ``<operationsConfig>`` child wins."""
+        elem = self.root.find("operationsConfig")
+        if elem is None:
+            return OperationsConfig()
+        return _elem_to_model(elem, OperationsConfig)
+
+    def commodities(self) -> list[Commodity]:
+        elem = self.root.find("commodities")
+        if elem is None:
+            return []
+        out: list[Commodity] = []
+        for c in elem.findall("commodity"):
+            commodity = _elem_to_model(c, Commodity)
+            commodity.compatible_car_types = [
+                ct.get("name", "")
+                for ct in c.findall("carType")
+                if ct.get("name")
+            ]
+            out.append(commodity)
         return out
 
     def setup(self) -> dict[str, dict[str, str]]:
@@ -521,6 +769,46 @@ def _model_to_attribs[M: _AttrModel](
     return attribs
 
 
+def _read_simple_id_list(
+    parent: etree._Element, wrapper_tag: str, child_tag: str,
+) -> list[str]:
+    """Return the ``id`` attribute of each ``<child_tag id="..."/>`` under
+    the ``<wrapper_tag>`` wrapper. Empty list when the wrapper is
+    missing or has no matching children with ids."""
+    wrapper = parent.find(wrapper_tag)
+    if wrapper is None:
+        return []
+    return [
+        c.get("id", "")
+        for c in wrapper.findall(child_tag)
+        if c.get("id")
+    ]
+
+
+def _write_simple_id_list(
+    parent: etree._Element, wrapper_tag: str, child_tag: str,
+    ids: list[str],
+) -> None:
+    """Replace the ``<child_tag id="..."/>`` children inside
+    ``<wrapper_tag>`` with the supplied list. Creates the wrapper on
+    demand; removes an empty wrapper so JMRI-style "omit empty
+    container" round-trips cleanly."""
+    wrapper = parent.find(wrapper_tag)
+    if wrapper is None:
+        if not any(x for x in ids):
+            return
+        wrapper = etree.SubElement(parent, wrapper_tag)
+    else:
+        for old in list(wrapper.findall(child_tag)):
+            wrapper.remove(old)
+    for ident in ids:
+        if not ident:
+            continue
+        etree.SubElement(wrapper, child_tag, attrib={"id": ident})
+    if not list(wrapper.findall(child_tag)):
+        parent.remove(wrapper)
+
+
 def _read_car_types(location_elem: etree._Element) -> list[str]:
     """Extract the ``<types>/<carType name="...">`` list from a
     ``<location>`` element. Returns ``[]`` when the block is missing
@@ -599,11 +887,28 @@ def _remove_by_id(
 # ----- cars ----------------------------------------------------------------
 
 
+def _write_car_allowed_commodities(
+    car_elem: etree._Element, commodity_ids: list[str],
+) -> None:
+    """Replace the ``<allowedCommodity id="..."/>`` children of a car
+    with the given commodity-id list. Empty ids are skipped."""
+    for old in list(car_elem.findall("allowedCommodity")):
+        car_elem.remove(old)
+    for cid in commodity_ids:
+        if not cid:
+            continue
+        etree.SubElement(
+            car_elem, "allowedCommodity", attrib={"id": cid},
+        )
+
+
 def upsert_car(file: OperationsFile, car: Car) -> etree._Element:
     if not car.id:
         raise OperationsEditError("Car.id is required")
     section = _ensure_section(file.root, "cars")
-    return _upsert_by_id(section, "car", car.id, _model_to_attribs(car))
+    elem = _upsert_by_id(section, "car", car.id, _model_to_attribs(car))
+    _write_car_allowed_commodities(elem, list(car.allowed_commodities))
+    return elem
 
 
 def remove_car(file: OperationsFile, car_id: str) -> bool:
@@ -647,6 +952,15 @@ def upsert_location(
     # (``<track>``, ``locoType`` inside ``<types>``) survive because
     # ``_upsert_by_id`` only rewrites attributes, not children.
     _write_car_types(elem, list(location.car_types))
+    _write_simple_id_list(
+        elem, "commoditiesIn", "commodity", list(location.commodities_in),
+    )
+    _write_simple_id_list(
+        elem, "commoditiesOut", "commodity", list(location.commodities_out),
+    )
+    _write_simple_id_list(
+        elem, "newShipments", "waybill", list(location.new_shipments),
+    )
     return elem
 
 
@@ -763,6 +1077,19 @@ def _write_train_assigned_cars(
         etree.SubElement(train_elem, "assignedCar", attrib={"carId": cid})
 
 
+def _write_train_days_of_week(
+    train_elem: etree._Element, days: list[str],
+) -> None:
+    """Replace the ``<runDay name="..."/>`` children with the given set
+    of day abbreviations (``M, Tu, W, Th, F, Sa, Su``). PMRI-specific."""
+    for old in list(train_elem.findall("runDay")):
+        train_elem.remove(old)
+    for name in days:
+        if not name:
+            continue
+        etree.SubElement(train_elem, "runDay", attrib={"name": name})
+
+
 def upsert_train(file: OperationsFile, train: Train) -> etree._Element:
     if not train.id:
         raise OperationsEditError("Train.id is required")
@@ -775,6 +1102,7 @@ def upsert_train(file: OperationsFile, train: Train) -> etree._Element:
     _write_train_route_ref(elem, train)
     _write_train_stops(elem, list(train.stops))
     _write_train_assigned_cars(elem, list(train.assigned_car_ids))
+    _write_train_days_of_week(elem, list(train.days_of_week))
     return elem
 
 
@@ -783,6 +1111,128 @@ def remove_train(file: OperationsFile, train_id: str) -> bool:
     if section is None:
         return False
     return _remove_by_id(section, "train", train_id)
+
+
+# ----- commodities ---------------------------------------------------------
+
+
+def _write_commodity_car_types(
+    commodity_elem: etree._Element, car_types: list[str],
+) -> None:
+    """Replace the ``<carType name="..."/>`` children of a commodity
+    element with the supplied list. Empty names are skipped so blank
+    rows from form input don't produce empty elements."""
+    for old in list(commodity_elem.findall("carType")):
+        commodity_elem.remove(old)
+    for name in car_types:
+        if not name:
+            continue
+        etree.SubElement(commodity_elem, "carType", attrib={"name": name})
+
+
+def upsert_commodity(
+    file: OperationsFile, commodity: Commodity,
+) -> etree._Element:
+    if not commodity.id:
+        raise OperationsEditError("Commodity.id is required")
+    section = _ensure_section(file.root, "commodities")
+    elem = _upsert_by_id(
+        section, "commodity", commodity.id, _model_to_attribs(commodity),
+    )
+    _write_commodity_car_types(elem, list(commodity.compatible_car_types))
+    return elem
+
+
+def remove_commodity(file: OperationsFile, commodity_id: str) -> bool:
+    section = file.root.find("commodities")
+    if section is None:
+        return False
+    return _remove_by_id(section, "commodity", commodity_id)
+
+
+# ----- freight waybills ----------------------------------------------------
+
+
+def _write_waybill_route(
+    waybill_elem: etree._Element, route: list[str],
+) -> None:
+    """Replace the ``<routeStop>`` children. Entries equal to ``"*"``
+    (or empty) become anywhere-slots with no ``stationId`` attribute;
+    all others set the attribute to the station id."""
+    for old in list(waybill_elem.findall("routeStop")):
+        waybill_elem.remove(old)
+    for entry in route:
+        s = str(entry or "").strip()
+        attribs: dict[str, str] = {}
+        if s and s != "*":
+            attribs["stationId"] = s
+        etree.SubElement(waybill_elem, "routeStop", attrib=attribs)
+
+
+def upsert_freight_waybill(
+    file: OperationsFile, waybill: FreightWaybill,
+) -> etree._Element:
+    if not waybill.id:
+        raise OperationsEditError("FreightWaybill.id is required")
+    section = _ensure_section(file.root, "freightWaybills")
+    elem = _upsert_by_id(
+        section, "freightWaybill", waybill.id, _model_to_attribs(waybill),
+    )
+    _write_waybill_route(elem, list(waybill.route))
+    return elem
+
+
+def remove_freight_waybill(
+    file: OperationsFile, waybill_id: str,
+) -> bool:
+    section = file.root.find("freightWaybills")
+    if section is None:
+        return False
+    return _remove_by_id(section, "freightWaybill", waybill_id)
+
+
+# ----- empty car bill templates --------------------------------------------
+
+
+def upsert_empty_car_bill_template(
+    file: OperationsFile, template: EmptyCarBillTemplate,
+) -> etree._Element:
+    if not template.id:
+        raise OperationsEditError("EmptyCarBillTemplate.id is required")
+    section = _ensure_section(file.root, "emptyCarBillTemplates")
+    return _upsert_by_id(
+        section, "emptyCarBillTemplate", template.id,
+        _model_to_attribs(template),
+    )
+
+
+def remove_empty_car_bill_template(
+    file: OperationsFile, template_id: str,
+) -> bool:
+    section = file.root.find("emptyCarBillTemplates")
+    if section is None:
+        return False
+    return _remove_by_id(section, "emptyCarBillTemplate", template_id)
+
+
+# ----- operations config ---------------------------------------------------
+
+
+def upsert_operations_config(
+    file: OperationsFile, config: OperationsConfig,
+) -> etree._Element:
+    """Replace (or create) the singleton ``<operationsConfig>`` element.
+    The config's own ``id`` field is held fixed at
+    ``'operations-config'``; the on-wire element carries the
+    attributes but has no siblings."""
+    elem = file.root.find("operationsConfig")
+    if elem is None:
+        elem = etree.SubElement(file.root, "operationsConfig")
+    for k in list(elem.attrib):
+        del elem.attrib[k]
+    for k, v in _model_to_attribs(config).items():
+        elem.set(k, v)
+    return elem
 
 
 # ---- internals ------------------------------------------------------------

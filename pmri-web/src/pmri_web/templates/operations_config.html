@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Config — Operations{% endblock %}
+{% block content %}
+<h2>Operations configuration</h2>
+<p><a href="/operations">&larr; Operations</a></p>
+
+{% if save_ok %}
+<div class="card" style="border-left:4px solid var(--ok,#7a7)">
+  <p>Configuration saved.</p>
+</div>
+{% endif %}
+{% if save_error %}
+<div class="card" style="border-left:4px solid var(--danger,#c33)">
+  <p class="danger">{{ save_error }}</p>
+</div>
+{% endif %}
+
+<div class="card">
+  <h3>Day-roll status</h3>
+  <p class="muted small" style="margin-top:-0.4rem">
+    Running "Advance day" ages cars, fires E↔F transitions, refills
+    shipper new-shipments queues, and resets any Arrived scheduled
+    trains to Pending. See <a href="/docs/OVERVIEW.md">docs</a> for the
+    full flow (Phase B).
+  </p>
+  <div id="day-roll-status">
+    {% include "_operations_day_roll_status.html" %}
+  </div>
+  <form hx-post="/operations/config/advance-day"
+        hx-target="#day-roll-status" hx-swap="innerHTML"
+        class="row" style="gap:0.5rem;align-items:baseline;margin-top:0.5rem">
+    <label>Days to advance
+      <input type="number" name="days" value="1" min="1" max="365"
+             style="width:5em" /></label>
+    <button type="submit" class="primary">Advance day</button>
+    {% if day_roll_result %}
+    <span class="muted small" style="margin-left:0.5rem">
+      Last run: advanced {{ day_roll_result.daysAdvanced }} day(s) —
+      {{ day_roll_result.carsAged }} cars aged,
+      {{ day_roll_result.emptyToFull }} loaded,
+      {{ day_roll_result.fullToEmpty }} unloaded,
+      {{ day_roll_result.shipmentsRefilled }} shipments refilled,
+      {{ day_roll_result.trainsReset | length }} train(s) reset.
+    </span>
+    {% endif %}
+  </form>
+</div>
+
+<form hx-post="/operations/config/save"
+      hx-target="body" hx-swap="outerHTML"
+      hx-push-url="/operations/config">
+  <div class="card">
+    <h3>Operating day</h3>
+    <p class="muted small" style="margin-top:-0.4rem">
+      Drives day-of-week derivation, car aging, and the staging
+      turnover on day-roll.
+    </p>
+    <div class="grid-form">
+      <label>Operating date
+        <input type="date" name="operatingDate"
+               value="{{ config.operating_date }}" /></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Train build defaults</h3>
+    <div class="grid-form">
+      <label>Max train length (cars)
+        <input type="number" name="defaultMaxTrainLength"
+               value="{{ config.default_max_train_length }}" min="0" max="999"
+               style="width:6em" /></label>
+      <label>Min train length (cars)
+        <input type="number" name="defaultMinTrainLength"
+               value="{{ config.default_min_train_length }}" min="0" max="999"
+               style="width:6em" /></label>
+      <label>Caboose-era cutoff year
+        <input type="number" name="cabooseEraCutoffYear"
+               value="{{ config.caboose_era_cutoff_year }}" min="1800" max="2100"
+               style="width:7em"
+               title="Starting in this year the caboose becomes optional." /></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Extras</h3>
+    <p class="muted small" style="margin-top:-0.4rem">
+      Extras are built with a name derived from the locomotive road
+      number plus this affix, followed by the direction of travel.
+    </p>
+    <div class="grid-form">
+      <label>Affix string
+        <input type="text" name="extraNamePrefixString"
+               value="{{ config.extra_name_prefix_string }}"
+               placeholder="X" style="width:5em" /></label>
+      <label>Affix placement
+        <select name="extraNameAffixMode">
+          <option value="prefix" {% if config.extra_name_affix_mode == "prefix" %}selected{% endif %}>Prefix (X456)</option>
+          <option value="suffix" {% if config.extra_name_affix_mode == "suffix" %}selected{% endif %}>Suffix (456X)</option>
+        </select></label>
+      <label>Placeholder departure time
+        <input type="time" name="extraPlaceholderDepartureTime"
+               value="{{ config.extra_placeholder_departure_time }}"
+               style="width:8em"
+               title="Placeholder time stamped on a newly built Extra until the Conductor records the actual departure." /></label>
+    </div>
+  </div>
+
+  <div class="card row" style="gap:0.5rem;align-items:baseline">
+    <button type="submit">Save</button>
+    <a href="/operations" class="button">Cancel</a>
+  </div>
+</form>
+{% endblock %}

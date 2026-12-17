@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_operations_depart_time.html" import depart_time_widget, depart_time_script %}
-{% block title %}Edit train {{ train.name or train.id }} — Operations Pro{% endblock %}
+{% block title %}Edit train {{ train.name or train.id }} — Operations{% endblock %}
 {% block content %}
 <h2>Train: {{ train.name or train.id }}</h2>
 <p><a href="/operations/trains">&larr; Trains</a></p>
@@ -63,6 +63,50 @@
       </label>
       <label style="grid-column:1/-1">Description
         <input type="text" name="description" value="{{ train.description }}" /></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Operating day</h3>
+    <div class="grid-form">
+      <label>Status
+        <select name="status">
+          {% for s in ["Pending", "Ready", "Departed", "Arrived"] %}
+          <option value="{{ s }}" {% if (train.status or "Pending") == s %}selected{% endif %}>{{ s }}</option>
+          {% endfor %}
+        </select></label>
+      <label>Actual departure
+        <input type="time" name="actualDepartureTime"
+               value="{{ train.actual_departure_time }}"
+               style="width:8em"
+               title="Stamped when Status flips to Departed; editable afterwards." /></label>
+      <label>Turn of train
+        <select name="turnSourceTrainId"
+                title="If set, this train inherits its manifest from the named train on arrival.">
+          <option value="">(not a turn)</option>
+          {% for t in (trains or []) %}
+          {% if t.id != train.id %}
+          <option value="{{ t.id }}"
+                  {% if train.turn_source_train_id == t.id %}selected{% endif %}>
+            {{ t.name or t.id }}
+          </option>
+          {% endif %}
+          {% endfor %}
+        </select></label>
+    </div>
+    <h4 style="margin-top:0.75rem">Runs on
+      <span class="muted small">(all unchecked = Daily)</span></h4>
+    <div class="row" style="gap:0.75rem;flex-wrap:wrap">
+      {% for code, label in [
+        ("M", "Mon"), ("Tu", "Tue"), ("W", "Wed"), ("Th", "Thu"),
+        ("F", "Fri"), ("Sa", "Sat"), ("Su", "Sun"),
+      ] %}
+      <label>
+        <input type="checkbox" name="daysOfWeek" value="{{ code }}"
+               {% if code in train.days_of_week %}checked{% endif %} />
+        {{ label }}
+      </label>
+      {% endfor %}
     </div>
   </div>
 

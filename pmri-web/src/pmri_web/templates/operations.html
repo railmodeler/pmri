@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Operations Pro{% endblock %}
+{% block title %}Operations{% endblock %}
 {% block content %}
-<h2>Operations Pro</h2>
+<h2>Operations</h2>
 <p class="muted small">
   Freight-car operations: maintain rosters of cars, engines, and
   locations. Routes, trains, and the build-train algorithm land in
@@ -23,6 +23,14 @@
       <span class="muted small">— ordered station sequences</span></li>
     <li><a href="/operations/trains">Trains</a>
       <span class="muted small">— route + schedule assignments</span></li>
+    <li><a href="/operations/commodities">Commodities</a>
+      <span class="muted small">— shippable goods registry (priority, compatible car types)</span></li>
+    <li><a href="/operations/waybills">Freight waybills</a>
+      <span class="muted small">— shipment library (shipper, consignee, route)</span></li>
+    <li><a href="/operations/empty-car-bills">Empty car bills</a>
+      <span class="muted small">— For-Loading / For-Home routing templates</span></li>
+    <li><a href="/operations/config">Configuration</a>
+      <span class="muted small">— operating date, train-length defaults, extras naming</span></li>
   </ul>
 </div>
 

@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}Car {{ car.road_name }} {{ car.road_number }} — Operations{% endblock %}
+{% block content %}
+<h2>Car: {{ car.road_name }} {{ car.road_number }} <span class="muted small">({{ car.id }})</span></h2>
+<p><a href="/operations/cars">&larr; Cars</a></p>
+
+<form hx-post="/operations/cars/{{ car.id }}/details/save"
+      hx-target="body" hx-swap="outerHTML"
+      hx-push-url="/operations/cars">
+  <div class="card">
+    <h3>Identity</h3>
+    <div class="grid-form">
+      <label>Road name
+        <input type="text" name="roadName" value="{{ car.road_name }}" /></label>
+      <label>Road number
+        <input type="text" name="roadNumber" value="{{ car.road_number }}" /></label>
+      <label>Type
+        <select name="type">
+          <option value="">(unset)</option>
+          {% for t, _in_roster in (car_types_catalog or []) %}
+          <option value="{{ t }}" {% if car.type == t %}selected{% endif %}>{{ t }}</option>
+          {% endfor %}
+        </select></label>
+      <label>Length
+        <input type="text" name="length" value="{{ car.length }}"
+               style="width:6em" /></label>
+      <label>Load
+        <input type="text" name="load" value="{{ car.load }}"
+               style="width:4em"
+               title="E = empty, F = full (set by the state machine, not edited directly in normal use)." /></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Weights</h3>
+    <p class="muted small" style="margin-top:-0.4rem">
+      Used by the train builder to cap total train weight against
+      locomotive pulling capacity. Passenger cars and cabooses: set
+      both equal.
+    </p>
+    <div class="grid-form">
+      <label>Empty weight (lbs)
+        <input type="number" name="emptyWeightLbs"
+               value="{{ car.empty_weight_lbs }}" min="0" max="999999"
+               style="width:8em" /></label>
+      <label>Loaded weight (lbs)
+        <input type="number" name="loadedWeightLbs"
+               value="{{ car.loaded_weight_lbs }}" min="0" max="999999"
+               style="width:8em" /></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Commodities</h3>
+    <label style="display:block;margin-bottom:0.5rem">
+      <input type="checkbox" name="allowAnyCommodity" value="true"
+             {% if car.allow_any_commodity == "true" %}checked{% endif %}
+             onclick="toggleCommodityList(this)" />
+      Allow any commodity (ignores the list below)
+    </label>
+    <p class="muted small" style="margin-top:0">
+      Pick the commodities this car can carry. At least one is required
+      unless "Allow any" is checked.
+    </p>
+    <div id="allowed-commodities-rows">
+      {% for cid in car.allowed_commodities %}
+      <div class="row" style="gap:0.5rem;margin-bottom:0.25rem">
+        <select name="allowedCommodities" style="width:14em">
+          <option value="">(none)</option>
+          {% for cm in (commodities or []) %}
+          <option value="{{ cm.id }}" {% if cm.id == cid %}selected{% endif %}>
+            {{ cm.name or cm.id }}
+          </option>
+          {% endfor %}
+        </select>
+        <button type="button" onclick="this.parentElement.remove()">Remove</button>
+      </div>
+      {% endfor %}
+      <div class="row" style="gap:0.5rem;margin-bottom:0.25rem">
+        <select name="allowedCommodities" style="width:14em">
+          <option value="">(pick one)</option>
+          {% for cm in (commodities or []) %}
+          <option value="{{ cm.id }}">{{ cm.name or cm.id }}</option>
+          {% endfor %}
+        </select>
+        <button type="button" onclick="this.parentElement.remove()">Remove</button>
+      </div>
+    </div>
+    <button type="button" onclick="addCommodityRow()">+ Add commodity</button>
+    <script>
+      function addCommodityRow() {
+        const container = document.getElementById('allowed-commodities-rows');
+        const template = container.lastElementChild.cloneNode(true);
+        const select = template.querySelector('select');
+        select.selectedIndex = 0;
+        container.appendChild(template);
+      }
+      function toggleCommodityList(cb) {
+        const rows = document.getElementById('allowed-commodities-rows');
+        for (const sel of rows.querySelectorAll('select')) {
+          sel.disabled = cb.checked;
+        }
+      }
+      (function init() {
+        const cb = document.querySelector('input[name="allowAnyCommodity"]');
+        if (cb && cb.checked) toggleCommodityList(cb);
+      })();
+    </script>
+  </div>
+
+  <div class="card">
+    <h3>Routing</h3>
+    <div class="grid-form">
+      <label>Location
+        <select name="locationId" style="width:14em">
+          <option value="">(none)</option>
+          {% for l in (locations or []) %}
+          <option value="{{ l.id }}" {% if car.location_id == l.id %}selected{% endif %}>
+            {{ l.name or l.id }}
+          </option>
+          {% endfor %}
+        </select></label>
+      <label>Home station
+        <select name="homeStation" style="width:14em"
+                title="Optional: the station this car returns to when empty.">
+          <option value="">(nearest classification yard)</option>
+          {% for s in (stations or []) %}
+          <option value="{{ s.id }}" {% if car.home_station == s.id %}selected{% endif %}>
+            {{ s.name or s.id }}
+          </option>
+          {% endfor %}
+        </select></label>
+      <label>Time at location (days)
+        <input type="number" name="timeAtLocation"
+               value="{{ car.time_at_location }}" min="0" max="999"
+               style="width:6em"
+               title="0 = in transit or ready for pickup; 1+ = aging at current location." /></label>
+    </div>
+  </div>
+
+  <div class="card row" style="gap:0.5rem;align-items:baseline">
+    <button type="submit">Save</button>
+    <a href="/operations/cars" class="button">Cancel</a>
+    <span style="margin-left:auto"></span>
+    <button type="button" class="danger"
+            hx-delete="/operations/cars/{{ car.id }}"
+            hx-target="body" hx-swap="outerHTML"
+            hx-push-url="/operations/cars"
+            hx-confirm="Delete car {{ car.id }}?">Delete car</button>
+  </div>
+</form>
+{% endblock %}

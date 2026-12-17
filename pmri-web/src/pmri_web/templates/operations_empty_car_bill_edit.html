@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Edit empty-car-bill {{ template.id }} — Operations{% endblock %}
+{% block content %}
+<h2>Empty car bill: {{ template.id }}</h2>
+<p><a href="/operations/empty-car-bills">&larr; Empty car bills</a></p>
+
+{% if save_error %}
+<div class="card" style="border-left:4px solid var(--danger,#c33)">
+  <p class="danger">{{ save_error }}</p>
+</div>
+{% endif %}
+
+<form hx-post="/operations/empty-car-bills/{{ template.id }}/save"
+      hx-target="body" hx-swap="outerHTML"
+      hx-push-url="/operations/empty-car-bills">
+  <div class="card">
+    <h3>Template</h3>
+    <div class="grid-form">
+      <label>Kind
+        <select name="kind">
+          <option value="ForLoading" {% if template.kind == "ForLoading" %}selected{% endif %}>ForLoading (shipping)</option>
+          <option value="ForHome" {% if template.kind == "ForHome" %}selected{% endif %}>ForHome</option>
+        </select></label>
+      <label>Station
+        <select name="stationId">
+          <option value="">(none)</option>
+          {% for s in (stations or []) %}
+          <option value="{{ s.id }}"
+                  {% if s.id == template.station_id %}selected{% endif %}>
+            {{ s.name or s.id }}
+          </option>
+          {% endfor %}
+        </select></label>
+      <label>Location (optional)
+        <select name="locationId">
+          <option value="">(none)</option>
+          {% for l in (locations or []) %}
+          <option value="{{ l.id }}"
+                  {% if l.id == template.location_id %}selected{% endif %}>
+            {{ l.name or l.id }}
+          </option>
+          {% endfor %}
+        </select></label>
+    </div>
+  </div>
+
+  <div class="card row" style="gap:0.5rem;align-items:baseline">
+    <button type="submit">Save</button>
+    <a href="/operations/empty-car-bills" class="button">Cancel</a>
+    <span style="margin-left:auto"></span>
+    <button type="button" class="danger"
+            hx-delete="/operations/empty-car-bills/{{ template.id }}"
+            hx-target="body" hx-swap="outerHTML"
+            hx-push-url="/operations/empty-car-bills"
+            hx-confirm="Delete template {{ template.id }}?">Delete template</button>
+  </div>
+</form>
+{% endblock %}

@@ -21,8 +21,12 @@ from dataclasses import dataclass, field
 
 from pmri_core.persistence.operations_xml import (
     Car,
+    Commodity,
+    EmptyCarBillTemplate,
     Engine,
+    FreightWaybill,
     Location,
+    OperationsConfig,
     OperationsFile,
     Route,
     Station,
@@ -30,15 +34,22 @@ from pmri_core.persistence.operations_xml import (
     empty_operations,
     load_operations,
     remove_car,
+    remove_commodity,
+    remove_empty_car_bill_template,
     remove_engine,
+    remove_freight_waybill,
     remove_location,
     remove_route,
     remove_station,
     remove_train,
     save_operations,
     upsert_car,
+    upsert_commodity,
+    upsert_empty_car_bill_template,
     upsert_engine,
+    upsert_freight_waybill,
     upsert_location,
+    upsert_operations_config,
     upsert_route,
     upsert_station,
     upsert_train,
@@ -56,6 +67,17 @@ _ENGINE_ROSTER = "OperationsEngineRoster.xml"
 _LOCATION_ROSTER = "OperationsLocationRoster.xml"
 _ROUTE_ROSTER = "OperationsRouteRoster.xml"
 _TRAIN_ROSTER = "OperationsTrainRoster.xml"
+# PMRI-specific: the global commodity registry. Not part of the JMRI
+# Operations file family -- JMRI has no equivalent concept.
+_COMMODITY_ROSTER = "OperationsCommodityRoster.xml"
+# PMRI-specific: the OperationsConfig singleton. Lives in its own file
+# so it round-trips independently of the rosters; matches JMRI's
+# Operations.xml setup-file name.
+_SETUP = "Operations.xml"
+# PMRI-specific: the global freight-waybill library + empty-car-bill
+# template library. Co-located in the same file since both are
+# low-churn reference data.
+_WAYBILLS = "OperationsWaybills.xml"
 
 
 def _rolling_backup(path: pathlib.Path) -> None:
@@ -104,6 +126,9 @@ class OperationsStore:
     _locations: OperationsFile = field(init=False)
     _routes: OperationsFile = field(init=False)
     _trains: OperationsFile = field(init=False)
+    _commodities: OperationsFile = field(init=False)
+    _setup: OperationsFile = field(init=False)
+    _waybills: OperationsFile = field(init=False)
 
     def __post_init__(self) -> None:
         self.profile.ensure()
@@ -120,6 +145,15 @@ class OperationsStore:
         )
         self._trains = _load_or_empty(
             self.profile.operations_dir / _TRAIN_ROSTER,
+        )
+        self._commodities = _load_or_empty(
+            self.profile.operations_dir / _COMMODITY_ROSTER,
+        )
+        self._setup = _load_or_empty(
+            self.profile.operations_dir / _SETUP,
+        )
+        self._waybills = _load_or_empty(
+            self.profile.operations_dir / _WAYBILLS,
         )
 
     # ----- read ------------------------------------------------------------
@@ -230,6 +264,82 @@ class OperationsStore:
             self._flush_trains()
         return existed
 
+    def commodities(self) -> Iterable[Commodity]:
+        return self._commodities.commodities()
+
+    def commodity(self, commodity_id: str) -> Commodity | None:
+        return next(
+            (c for c in self._commodities.commodities() if c.id == commodity_id),
+            None,
+        )
+
+    def upsert_commodity(self, commodity: Commodity) -> None:
+        upsert_commodity(self._commodities, commodity)
+        self._flush_commodities()
+
+    def remove_commodity(self, commodity_id: str) -> bool:
+        existed = remove_commodity(self._commodities, commodity_id)
+        if existed:
+            self._flush_commodities()
+        return existed
+
+    def operations_config(self) -> OperationsConfig:
+        return self._setup.operations_config()
+
+    def upsert_operations_config(self, config: OperationsConfig) -> None:
+        upsert_operations_config(self._setup, config)
+        self._flush_setup()
+
+    def freight_waybills(self) -> Iterable[FreightWaybill]:
+        return self._waybills.freight_waybills()
+
+    def freight_waybill(self, waybill_id: str) -> FreightWaybill | None:
+        return next(
+            (
+                w for w in self._waybills.freight_waybills()
+                if w.id == waybill_id
+            ),
+            None,
+        )
+
+    def upsert_freight_waybill(self, waybill: FreightWaybill) -> None:
+        upsert_freight_waybill(self._waybills, waybill)
+        self._flush_waybills()
+
+    def remove_freight_waybill(self, waybill_id: str) -> bool:
+        existed = remove_freight_waybill(self._waybills, waybill_id)
+        if existed:
+            self._flush_waybills()
+        return existed
+
+    def empty_car_bill_templates(self) -> Iterable[EmptyCarBillTemplate]:
+        return self._waybills.empty_car_bill_templates()
+
+    def empty_car_bill_template(
+        self, template_id: str,
+    ) -> EmptyCarBillTemplate | None:
+        return next(
+            (
+                t for t in self._waybills.empty_car_bill_templates()
+                if t.id == template_id
+            ),
+            None,
+        )
+
+    def upsert_empty_car_bill_template(
+        self, template: EmptyCarBillTemplate,
+    ) -> None:
+        upsert_empty_car_bill_template(self._waybills, template)
+        self._flush_waybills()
+
+    def remove_empty_car_bill_template(self, template_id: str) -> bool:
+        existed = remove_empty_car_bill_template(
+            self._waybills, template_id,
+        )
+        if existed:
+            self._flush_waybills()
+        return existed
+
     # ----- internals -------------------------------------------------------
 
     def _flush_cars(self) -> None:
@@ -256,3 +366,18 @@ class OperationsStore:
         path = self.profile.operations_dir / _TRAIN_ROSTER
         _rolling_backup(path)
         save_operations(path, self._trains)
+
+    def _flush_commodities(self) -> None:
+        path = self.profile.operations_dir / _COMMODITY_ROSTER
+        _rolling_backup(path)
+        save_operations(path, self._commodities)
+
+    def _flush_setup(self) -> None:
+        path = self.profile.operations_dir / _SETUP
+        _rolling_backup(path)
+        save_operations(path, self._setup)
+
+    def _flush_waybills(self) -> None:
+        path = self.profile.operations_dir / _WAYBILLS
+        _rolling_backup(path)
+        save_operations(path, self._waybills)

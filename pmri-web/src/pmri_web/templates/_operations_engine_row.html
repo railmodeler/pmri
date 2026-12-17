@@ -7,6 +7,7 @@
   <td>{{ _e.model }}</td>
   <td>{{ _e.type }}</td>
   <td>{{ _e.length }}</td>
+  <td class="mono">{{ _e.max_pull_weight_tons or "—" }}</td>
   <td>{{ _stn_names.get(_e.location_id, _e.location_id) }}</td>
   <td>
     <button type="button"

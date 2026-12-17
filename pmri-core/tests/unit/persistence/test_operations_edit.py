@@ -5,8 +5,10 @@ import pytest
 
 from pmri_core.persistence.operations_xml import (
     Car,
+    Commodity,
     Engine,
     Location,
+    OperationsConfig,
     OperationsEditError,
     Route,
     RouteLocation,
@@ -14,14 +16,17 @@ from pmri_core.persistence.operations_xml import (
     empty_operations,
     load_operations_bytes,
     remove_car,
+    remove_commodity,
     remove_engine,
     remove_location,
     remove_route,
     remove_train,
     save_operations_bytes,
     upsert_car,
+    upsert_commodity,
     upsert_engine,
     upsert_location,
+    upsert_operations_config,
     upsert_route,
     upsert_train,
 )
@@ -306,3 +311,113 @@ def test_mutating_a_loaded_file_preserves_unknown_siblings() -> None:
     # Setup block intact.
     setup = reloaded.setup()
     assert setup.get("setup", {}).get("realName") == "Test & Co"
+
+
+# ----- commodities --------------------------------------------------------
+
+
+def test_upsert_commodity_creates_and_round_trips() -> None:
+    file = empty_operations()
+    upsert_commodity(file, Commodity(
+        id="lumber", name="Lumber", description="rough-sawn",
+        priority="2",
+        compatibleCarTypes=["Flat", "Gondola"],
+    ))
+    reloaded = load_operations_bytes(save_operations_bytes(file))
+    commodities = reloaded.commodities()
+    assert len(commodities) == 1
+    c = commodities[0]
+    assert c.id == "lumber"
+    assert c.name == "Lumber"
+    assert c.description == "rough-sawn"
+    assert c.priority == "2"
+    assert c.compatible_car_types == ["Flat", "Gondola"]
+
+
+def test_upsert_commodity_overwrites_existing() -> None:
+    file = empty_operations()
+    upsert_commodity(file, Commodity(
+        id="c1", name="v1", priority="1", compatibleCarTypes=["Flat"],
+    ))
+    upsert_commodity(file, Commodity(
+        id="c1", name="v2", priority="3", compatibleCarTypes=["Boxcar"],
+    ))
+    [c] = load_operations_bytes(save_operations_bytes(file)).commodities()
+    assert c.name == "v2"
+    assert c.priority == "3"
+    assert c.compatible_car_types == ["Boxcar"]
+
+
+def test_upsert_commodity_rejects_blank_id() -> None:
+    file = empty_operations()
+    with pytest.raises(OperationsEditError, match="id is required"):
+        upsert_commodity(file, Commodity(id=""))
+
+
+def test_remove_commodity_drops_it() -> None:
+    file = empty_operations()
+    upsert_commodity(file, Commodity(id="c1"))
+    assert remove_commodity(file, "c1") is True
+    assert (
+        load_operations_bytes(save_operations_bytes(file)).commodities() == []
+    )
+
+
+def test_upsert_commodity_preserves_unknown_attrs() -> None:
+    file = empty_operations()
+    upsert_commodity(file, Commodity(
+        id="c1", extra={"customField": "x"},
+    ))
+    [c] = load_operations_bytes(save_operations_bytes(file)).commodities()
+    assert c.extra["customField"] == "x"
+
+
+# ----- operations config --------------------------------------------------
+
+
+def test_operations_config_default_when_missing() -> None:
+    file = empty_operations()
+    config = file.operations_config()
+    assert config.caboose_era_cutoff_year == "1982"
+    assert config.extra_name_affix_mode == "prefix"
+    assert config.extra_name_prefix_string == "X"
+    assert config.extra_placeholder_departure_time == "06:00"
+
+
+def test_operations_config_upsert_and_round_trip() -> None:
+    file = empty_operations()
+    upsert_operations_config(file, OperationsConfig(
+        operatingDate="2026-12-13",
+        defaultMaxTrainLength="40",
+        defaultMinTrainLength="8",
+        extraNamePrefixString="X",
+        extraNameAffixMode="prefix",
+        extraPlaceholderDepartureTime="06:30",
+        cabooseEraCutoffYear="1982",
+    ))
+    reloaded = load_operations_bytes(save_operations_bytes(file))
+    config = reloaded.operations_config()
+    assert config.operating_date == "2026-12-13"
+    assert config.default_max_train_length == "40"
+    assert config.default_min_train_length == "8"
+    assert config.extra_placeholder_departure_time == "06:30"
+
+
+def test_operations_config_upsert_is_singleton() -> None:
+    """Calling upsert twice replaces the row rather than appending."""
+    file = empty_operations()
+    upsert_operations_config(file, OperationsConfig(
+        operatingDate="2026-01-01",
+    ))
+    upsert_operations_config(file, OperationsConfig(
+        operatingDate="2026-12-13",
+    ))
+    config = load_operations_bytes(
+        save_operations_bytes(file),
+    ).operations_config()
+    assert config.operating_date == "2026-12-13"
+    # There is only one <operationsConfig> element on the tree.
+    elems = load_operations_bytes(
+        save_operations_bytes(file),
+    ).root.findall("operationsConfig")
+    assert len(elems) == 1

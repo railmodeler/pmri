@@ -1,0 +1,31 @@
+<table id="operations-empty-car-bills-table"
+       hx-get="/operations/empty-car-bills/refresh"
+       hx-trigger="pmri:operations-empty-car-bills from:body"
+       hx-target="#operations-empty-car-bills-table" hx-swap="outerHTML">
+  <thead>
+    <tr><th>ID</th><th>Kind</th><th>Station</th><th>Location</th><th>Actions</th></tr>
+  </thead>
+  <tbody>
+    {% if create_error %}
+    <tr><td colspan="5" class="danger">{{ create_error }}</td></tr>
+    {% endif %}
+    {% for t in templates %}
+    <tr data-template="{{ t.id }}">
+      <td class="mono">{{ t.id }}</td>
+      <td>{{ t.kind or "—" }}</td>
+      <td>{{ (station_name_by_id or {}).get(t.station_id, t.station_id) or "—" }}</td>
+      <td>{{ (location_name_by_id or {}).get(t.location_id, t.location_id) or "—" }}</td>
+      <td>
+        <a href="/operations/empty-car-bills/{{ t.id }}/edit" class="button">Edit</a>
+        <button class="danger"
+                hx-delete="/operations/empty-car-bills/{{ t.id }}"
+                hx-target="#operations-empty-car-bills-table" hx-swap="outerHTML"
+                hx-confirm="Delete template {{ t.id }}?">Delete</button>
+      </td>
+    </tr>
+    {% endfor %}
+    {% if not templates %}
+    <tr><td colspan="5" class="muted">No templates yet — add one above.</td></tr>
+    {% endif %}
+  </tbody>
+</table>

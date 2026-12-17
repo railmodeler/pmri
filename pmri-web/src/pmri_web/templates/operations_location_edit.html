@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Edit location {{ location.name or location.id }} — Operations Pro{% endblock %}
+{% block title %}Edit location {{ location.name or location.id }} — Operations{% endblock %}
 {% block content %}
 <h2>Location: {{ location.name or location.id }}</h2>
 <p>
@@ -86,6 +86,57 @@
     {% else %}
     <p class="muted">No car types known yet. Add cars on the Cars tab;
       their <code>type</code> values will show up here.</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h3>Commodities handled here</h3>
+    <p class="muted small" style="margin-top:-0.4rem">
+      Commodities this location loads (<em>out</em>) and / or unloads
+      (<em>in</em>). If both are blank, this location is a passing
+      yard / siding. Time-to-load / time-to-unload drive the car
+      aging state machine (phase B).
+    </p>
+    <div class="grid-form">
+      <label>Time to load (days)
+        <input type="number" name="timeToLoad"
+               value="{{ location.time_to_load }}" min="0" max="999"
+               style="width:6em" /></label>
+      <label>Time to unload (days)
+        <input type="number" name="timeToUnload"
+               value="{{ location.time_to_unload }}" min="0" max="999"
+               style="width:6em" /></label>
+    </div>
+    <h4 style="margin-top:0.75rem">Commodities out (shipper)</h4>
+    <div class="row" style="gap:0.5rem;flex-wrap:wrap">
+      {% for cm in (commodities or []) %}
+      <label>
+        <input type="checkbox" name="commoditiesOut" value="{{ cm.id }}"
+               {% if cm.id in location.commodities_out %}checked{% endif %} />
+        {{ cm.name or cm.id }}
+      </label>
+      {% endfor %}
+      {% if not commodities %}
+      <span class="muted small">No commodities defined yet; add some on the
+        <a href="/operations/commodities">Commodities</a> page.</span>
+      {% endif %}
+    </div>
+    <h4 style="margin-top:0.75rem">Commodities in (consignee)</h4>
+    <div class="row" style="gap:0.5rem;flex-wrap:wrap">
+      {% for cm in (commodities or []) %}
+      <label>
+        <input type="checkbox" name="commoditiesIn" value="{{ cm.id }}"
+               {% if cm.id in location.commodities_in %}checked{% endif %} />
+        {{ cm.name or cm.id }}
+      </label>
+      {% endfor %}
+    </div>
+    {% if location.new_shipments %}
+    <h4 style="margin-top:0.75rem">Pending shipments
+      <span class="muted small">({{ location.new_shipments|length }} waybill(s) queued)</span></h4>
+    <p class="muted small" style="margin-top:0">
+      Managed by the day-roll / builder; shown here for reference.
+    </p>
     {% endif %}
   </div>
 

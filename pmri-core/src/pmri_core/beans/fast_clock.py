@@ -21,6 +21,7 @@ so listeners (web UI poll, future LogixNG triggers) can react.
 """
 from __future__ import annotations
 
+import datetime as _dt
 import time
 from dataclasses import dataclass, field
 
@@ -83,6 +84,11 @@ class FastClock:
     _base_seconds: float = 0.0       # displayed fast-clock time at the anchor
     _real_anchor: float = field(default_factory=time.monotonic)
     state_changed: Signal[FastClockChange] = field(default_factory=Signal)
+    # PMRI Phase A: fires whenever the operating day advances. Emitted
+    # explicitly by the OperationsConfig service on set-date, and by a
+    # future midnight-rollover watcher (phase B) when the fast-clock
+    # advances past 24:00. Payload is the new operating date.
+    day_changed: Signal[_dt.date] = field(default_factory=Signal)
 
     # ----- read --------------------------------------------------------
 
@@ -139,6 +145,12 @@ class FastClock:
         self._base_seconds = self.time_seconds()
         self.running = False
         await self._notify()
+
+    async def announce_day_changed(self, new_date: _dt.date) -> None:
+        """Emit ``day_changed`` with the new operating date. Called by the
+        OperationsConfig service when the user sets the operating date,
+        and by the midnight-rollover watcher once that lands."""
+        await self.day_changed.emit(new_date)
 
     # ----- internal ----------------------------------------------------
 
