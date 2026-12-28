@@ -39,6 +39,47 @@
 </div>
 
 <div class="card">
+  <h3>CSV import / export</h3>
+  <p class="muted small" style="margin-top:-0.4rem">
+    Bulk edit car physical attributes
+    (<code>car_id, road_number, road_name, car_type, length,
+    empty_weight, loaded_weight, commodities</code>; <code>|</code>-separated).
+    <code>commodities</code> uses commodity <strong>names</strong>, not
+    ids. Files live in
+    <code>{{ csv_dir or "&lt;profile&gt;/operations/cars/" }}</code> on
+    the server — edit them in a text editor (or over sftp on a Pi)
+    between export and re-import. Existing cars keep their dynamic
+    state (load, location, Details-only fields); unknown ids are
+    created with defaults.
+  </p>
+  <div class="row" style="gap:1rem; align-items:flex-start; flex-wrap:wrap">
+    <form hx-post="/operations/cars/export"
+          hx-target="#operations-cars-table" hx-swap="outerHTML"
+          class="row" style="gap:0.4rem; align-items:baseline">
+      <label>Export to
+        <input type="text" name="filename" value="cars.csv"
+               required pattern="[A-Za-z0-9_.\-]+"
+               style="width:12em" /></label>
+      <button type="submit">Save CSV</button>
+    </form>
+    <form hx-post="/operations/cars/import"
+          hx-target="#operations-cars-table" hx-swap="outerHTML"
+          class="row" style="gap:0.4rem; align-items:baseline">
+      <label>Import from
+        <select name="filename" required style="width:14em">
+          {% if not csv_files %}
+          <option value="">(no CSV files in folder)</option>
+          {% endif %}
+          {% for f in (csv_files or []) %}
+          <option value="{{ f }}">{{ f }}</option>
+          {% endfor %}
+        </select></label>
+      <button type="submit" {% if not csv_files %}disabled{% endif %}>Load CSV</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
   {% include "_operations_cars_table.html" %}
 </div>
 {% endblock %}

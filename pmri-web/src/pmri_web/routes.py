@@ -2044,11 +2044,19 @@ def install_template_routes(
             handle, type="operations-locations", method="list",
         )
         locations = _ops_rosters_project(location_rows, Location)
+        try:
+            csv_files = _ops_csv_list("cars")
+            csv_dir = str(_ops_csv_dir("cars"))
+        except Exception:  # noqa: BLE001
+            csv_files = []
+            csv_dir = ""
         return {
             "cars": _ops_rosters_project(rows, Car),
             "locations": locations,
             "location_name_by_id": {l.id: l.name or l.id for l in locations},
             "car_types_catalog": await _ops_car_types_catalog(),
+            "csv_files": csv_files,
+            "csv_dir": csv_dir,
         }
 
     @app.get("/operations/cars", response_class=HTMLResponse)
@@ -2091,15 +2099,28 @@ def install_template_routes(
             request, "_operations_cars_table.html", ctx,
         )
 
-    @app.get("/operations/cars/{car_id}/row", response_class=HTMLResponse)
-    async def operations_cars_row(request: Request, car_id: str) -> Any:
-        from pmri_core.persistence.operations_xml import Car  # noqa: PLC0415
+    async def _car_row_context(car_id: str) -> dict[str, Any]:
+        from pmri_core.persistence.operations_xml import Car, Location  # noqa: PLC0415
         row = await _dispatch(
             handle, type="operations-cars", method="get", data={"id": car_id},
         )
         [car] = _ops_rosters_project([row], Car)
+        locations = _ops_rosters_project(
+            await _dispatch(
+                handle, type="operations-locations", method="list",
+            ),
+            Location,
+        )
+        return {
+            "c": car,
+            "location_name_by_id": {l.id: l.name or l.id for l in locations},
+        }
+
+    @app.get("/operations/cars/{car_id}/row", response_class=HTMLResponse)
+    async def operations_cars_row(request: Request, car_id: str) -> Any:
         return templates.TemplateResponse(
-            request, "_operations_car_row.html", {"c": car},
+            request, "_operations_car_row.html",
+            await _car_row_context(car_id),
         )
 
     @app.get("/operations/cars/{car_id}/edit", response_class=HTMLResponse)
@@ -2126,20 +2147,28 @@ def install_template_routes(
 
     @app.post("/operations/cars/{car_id}/update", response_class=HTMLResponse)
     async def operations_cars_update(request: Request, car_id: str) -> Any:
-        from pmri_core.persistence.operations_xml import Car  # noqa: PLC0415
+        # Inline-edit is the fast path for Load + Location only. All
+        # other Car fields (plus Phase A Details fields like
+        # allowed_commodities, weights, home_station) are preserved by
+        # loading the existing car and re-emitting its full wire payload
+        # with just load/locationId overlaid.
         form = await request.form()
-        payload = {k: str(v) for k, v in form.items()}
+        existing = await _dispatch(
+            handle, type="operations-cars", method="get", data={"id": car_id},
+        )
+        payload = dict(existing)
+        if "load" in form:
+            payload["load"] = str(form["load"])
+        if "locationId" in form:
+            payload["locationId"] = str(form["locationId"])
         payload["id"] = car_id
         await _dispatch(
             handle, type="operations-cars", method="put", data=payload,
         )
         _nudge("operations-cars")
-        row = await _dispatch(
-            handle, type="operations-cars", method="get", data={"id": car_id},
-        )
-        [car] = _ops_rosters_project([row], Car)
         return templates.TemplateResponse(
-            request, "_operations_car_row.html", {"c": car},
+            request, "_operations_car_row.html",
+            await _car_row_context(car_id),
         )
 
     @app.delete("/operations/cars/{car_id}", response_class=HTMLResponse)
@@ -2229,6 +2258,277 @@ def install_template_routes(
         return templates.TemplateResponse(
             request, "operations_cars.html",
             _base_context(handle, "operations") | ctx,
+        )
+
+    # Car roster CSV import/export -- bulk edit for the mostly-static
+    # physical attributes. Files are written to and read from the
+    # profile's own operations_dir on the server so the user can edit
+    # them in a text editor (or on the Pi over sftp) without round-
+    # tripping through the browser's downloads folder. Cross-record
+    # references (commodities) use human-readable NAMES in the CSV,
+    # translated to ids on import; an id passed through as-is still
+    # resolves for forward compatibility.
+    _CAR_CSV_COLUMNS = [
+        "car_id", "road_number", "road_name", "car_type", "length",
+        "empty_weight", "loaded_weight", "commodities",
+    ]
+
+    async def _commodity_name_id_maps() -> tuple[
+        dict[str, str], dict[str, str],
+    ]:
+        """Return ``(name_by_id, id_by_name_lower)`` for commodities.
+        The second map is keyed by lower-case name for forgiving
+        lookups; a name clash would already have been rejected at
+        commodity-create time per Phase A feedback."""
+        from pmri_core.persistence.operations_xml import (  # noqa: PLC0415
+            Commodity,
+        )
+        rows = await _dispatch(
+            handle, type="operations-commodities", method="list",
+        )
+        commodities = _ops_rosters_project(rows, Commodity)
+        name_by_id = {c.id: (c.name or c.id) for c in commodities}
+        id_by_name = {
+            (c.name or c.id).strip().lower(): c.id for c in commodities
+        }
+        # Also let the bare id resolve itself so hand-written CSVs
+        # with ids still import cleanly.
+        for c in commodities:
+            id_by_name.setdefault(c.id.strip().lower(), c.id)
+        return name_by_id, id_by_name
+
+    async def _station_name_id_maps() -> tuple[
+        dict[str, str], dict[str, str],
+    ]:
+        from pmri_core.persistence.operations_xml import Station  # noqa: PLC0415
+        rows = await _dispatch(
+            handle, type="operations-stations", method="list",
+        )
+        stations = _ops_rosters_project(rows, Station)
+        name_by_id = {s.id: (s.name or s.id) for s in stations}
+        id_by_name = {
+            (s.name or s.id).strip().lower(): s.id for s in stations
+        }
+        for s in stations:
+            id_by_name.setdefault(s.id.strip().lower(), s.id)
+        return name_by_id, id_by_name
+
+    async def _location_name_id_maps() -> tuple[
+        dict[str, str], dict[str, str],
+    ]:
+        from pmri_core.persistence.operations_xml import Location  # noqa: PLC0415
+        rows = await _dispatch(
+            handle, type="operations-locations", method="list",
+        )
+        locations = _ops_rosters_project(rows, Location)
+        name_by_id = {l.id: (l.name or l.id) for l in locations}
+        id_by_name = {
+            (l.name or l.id).strip().lower(): l.id for l in locations
+        }
+        for l in locations:
+            id_by_name.setdefault(l.id.strip().lower(), l.id)
+        return name_by_id, id_by_name
+
+    def _translate_to_name(value: str, name_by_id: dict[str, str]) -> str:
+        """Map a stored id to its display name. Pass-through for free
+        text (``"*"``, off-railroad strings, or an already-unknown
+        id) so the CSV round-trips those cells faithfully."""
+        v = (value or "").strip()
+        if not v:
+            return ""
+        return name_by_id.get(v, v)
+
+    def _translate_from_name(
+        value: str, id_by_name_lower: dict[str, str],
+    ) -> str:
+        """Reverse: map a CSV name back to the stored id. Unknown
+        names fall through unchanged so free text and ``"*"`` survive.
+        Comparison is case-insensitive on the display name."""
+        v = (value or "").strip()
+        if not v:
+            return ""
+        return id_by_name_lower.get(v.lower(), v)
+
+    def _ops_csv_dir(subtype: str) -> Any:
+        """Return ``<profile>/operations/<subtype>/`` (created on
+        demand). ``subtype`` is ``"cars"`` or ``"waybills"``."""
+        from pmri_server.services.operations import _resolve_store  # noqa: PLC0415
+        store = _resolve_store(handle.ctx)
+        p = store.profile.operations_dir / subtype
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def _ops_csv_list(subtype: str) -> list[str]:
+        """List CSV filenames already in the subtype dir, newest-first."""
+        p = _ops_csv_dir(subtype)
+        files = [f for f in p.iterdir() if f.is_file() and f.suffix.lower() == ".csv"]
+        files.sort(key=lambda f: f.stat().st_mtime, reverse=True)
+        return [f.name for f in files]
+
+    def _ops_csv_resolve(subtype: str, filename: str) -> Any:
+        """Validate the user-supplied filename and return its full
+        path inside the subtype dir. Rejects traversal / nesting."""
+        name = (filename or "").strip()
+        if not name:
+            raise HTTPException(400, "filename required")
+        import pathlib  # noqa: PLC0415
+        cand = pathlib.Path(name).name
+        if cand != name or cand.startswith("."):
+            raise HTTPException(400, f"invalid filename {name!r}")
+        if not cand.lower().endswith(".csv"):
+            cand = cand + ".csv"
+        return _ops_csv_dir(subtype) / cand
+
+    @app.post("/operations/cars/export", response_class=HTMLResponse)
+    async def operations_cars_export(
+        request: Request, filename: str = Form(...),
+    ) -> Any:
+        import csv  # noqa: PLC0415
+        import io  # noqa: PLC0415
+        from pmri_core.persistence.operations_xml import Car  # noqa: PLC0415
+        try:
+            path = _ops_csv_resolve("cars", filename)
+        except HTTPException as exc:
+            ctx = await _fetch_cars_context()
+            return templates.TemplateResponse(
+                request, "_operations_cars_table.html",
+                ctx | {"create_error": f"Export failed: {exc.detail}"},
+                status_code=400,
+            )
+        rows = await _dispatch(handle, type="operations-cars", method="list")
+        cars = _ops_rosters_project(rows, Car)
+        commodity_name_by_id, _ = await _commodity_name_id_maps()
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(_CAR_CSV_COLUMNS)
+        for c in cars:
+            commodity_names = [
+                _translate_to_name(cid, commodity_name_by_id)
+                for cid in c.allowed_commodities
+            ]
+            writer.writerow([
+                c.id, c.road_number, c.road_name, c.type, c.length,
+                c.empty_weight_lbs, c.loaded_weight_lbs,
+                "|".join(commodity_names),
+            ])
+        path.write_text(buf.getvalue(), encoding="utf-8")
+        ctx = await _fetch_cars_context()
+        return templates.TemplateResponse(
+            request, "_operations_cars_table.html",
+            ctx | {
+                "create_error": f"Exported {len(cars)} car(s) to {path}",
+            },
+        )
+
+    @app.post("/operations/cars/import", response_class=HTMLResponse)
+    async def operations_cars_import(
+        request: Request, filename: str = Form(...),
+    ) -> Any:
+        import csv  # noqa: PLC0415
+        import io  # noqa: PLC0415
+        try:
+            path = _ops_csv_resolve("cars", filename)
+        except HTTPException as exc:
+            ctx = await _fetch_cars_context()
+            return templates.TemplateResponse(
+                request, "_operations_cars_table.html",
+                ctx | {"create_error": f"Import failed: {exc.detail}"},
+                status_code=400,
+            )
+        if not path.exists():
+            ctx = await _fetch_cars_context()
+            return templates.TemplateResponse(
+                request, "_operations_cars_table.html",
+                ctx | {
+                    "create_error": (
+                        f"Import failed: {path.name!r} not found in {path.parent}"
+                    ),
+                },
+                status_code=404,
+            )
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            text = path.read_text(encoding="latin-1")
+        reader = csv.DictReader(io.StringIO(text))
+        if "car_id" not in (reader.fieldnames or []):
+            ctx = await _fetch_cars_context()
+            return templates.TemplateResponse(
+                request, "_operations_cars_table.html",
+                ctx | {
+                    "create_error": (
+                        "CSV must have a 'car_id' column; got "
+                        f"{reader.fieldnames!r}"
+                    ),
+                },
+                status_code=400,
+            )
+
+        existing_rows = await _dispatch(
+            handle, type="operations-cars", method="list",
+        )
+        existing_by_id = {str(r.get("id") or ""): r for r in existing_rows}
+        _, commodity_id_by_name = await _commodity_name_id_maps()
+
+        imported = 0
+        updated = 0
+        created = 0
+        errors: list[str] = []
+        for i, raw_row in enumerate(reader, start=2):
+            row = {
+                (k or "").strip(): (v or "").strip()
+                for k, v in raw_row.items()
+            }
+            car_id = row.get("car_id") or ""
+            if not car_id:
+                errors.append(f"row {i}: missing car_id, skipped")
+                continue
+            payload = dict(existing_by_id.get(car_id, {}))
+            payload["id"] = car_id
+            if "road_number" in row:
+                payload["roadNumber"] = row["road_number"]
+            if "road_name" in row:
+                payload["roadName"] = row["road_name"]
+            if "car_type" in row:
+                payload["type"] = row["car_type"]
+            if "length" in row:
+                payload["length"] = row["length"]
+            if "empty_weight" in row:
+                payload["emptyWeightLbs"] = row["empty_weight"]
+            if "loaded_weight" in row:
+                payload["loadedWeightLbs"] = row["loaded_weight"]
+            if "commodities" in row:
+                commodities = [
+                    _translate_from_name(s.strip(), commodity_id_by_name)
+                    for s in row["commodities"].split("|")
+                    if s.strip()
+                ]
+                payload["allowedCommodities"] = commodities
+            try:
+                await _dispatch(
+                    handle, type="operations-cars",
+                    method="put", data=payload,
+                )
+            except HTTPException as exc:
+                errors.append(f"row {i} ({car_id!r}): {exc.detail}")
+                continue
+            if car_id in existing_by_id:
+                updated += 1
+            else:
+                created += 1
+            imported += 1
+
+        _nudge("operations-cars")
+        ctx = await _fetch_cars_context()
+        parts = [
+            f"Imported {imported} car(s) from {path}: "
+            f"{created} created, {updated} updated."
+        ]
+        if errors:
+            parts.append(" " + "; ".join(errors))
+        return templates.TemplateResponse(
+            request, "_operations_cars_table.html",
+            ctx | {"create_error": "".join(parts)},
         )
 
     # ---- engines ----
@@ -2804,6 +3104,25 @@ def install_template_routes(
             request, "_operations_commodities_table.html", ctx,
         )
 
+    def _commodity_error_oob(message: str) -> str:
+        """Render the create-error banner OOB so it survives any
+        subsequent ``operations-commodities`` nudge-driven table
+        refresh. Returned alongside the table body in the same swap."""
+        safe = _html_escape(message)
+        return (
+            '<div id="operations-commodities-create-error" '
+            'class="danger" style="margin:0.4rem 0;" '
+            'hx-swap-oob="outerHTML">'
+            f'{safe}</div>'
+        )
+
+    def _commodity_error_clear_oob() -> str:
+        return (
+            '<div id="operations-commodities-create-error" '
+            'class="danger" style="display:none; margin:0.4rem 0;" '
+            'hx-swap-oob="outerHTML"></div>'
+        )
+
     @app.post("/operations/commodities/create", response_class=HTMLResponse)
     async def operations_commodities_create(request: Request) -> Any:
         form = await request.form()
@@ -2811,14 +3130,18 @@ def install_template_routes(
         existing = await _dispatch(
             handle, type="operations-commodities", method="list",
         )
-        if new_id and any((c.get("id") == new_id) for c in existing):
+        existing_ids = {
+            str(c.get("id") or "").strip().lower() for c in existing
+        }
+        if new_id and new_id.lower() in existing_ids:
             ctx = await _fetch_commodities_context()
-            return templates.TemplateResponse(
-                request, "_operations_commodities_table.html",
-                ctx | {"create_error": (
-                    f"Commodity id {new_id!r} already exists."
-                )},
+            table = templates.get_template(
+                "_operations_commodities_table.html",
+            ).render({**ctx, "request": request})
+            banner = _commodity_error_oob(
+                f"Commodity id {new_id!r} already exists."
             )
+            return HTMLResponse(table + banner)
         payload: dict[str, Any] = {}
         types: list[str] = []
         for k, v in form.multi_items():
@@ -2836,15 +3159,19 @@ def install_template_routes(
             )
         except HTTPException as exc:
             ctx = await _fetch_commodities_context()
-            return templates.TemplateResponse(
-                request, "_operations_commodities_table.html",
-                ctx | {"create_error": exc.detail or "Invalid commodity."},
+            table = templates.get_template(
+                "_operations_commodities_table.html",
+            ).render({**ctx, "request": request})
+            banner = _commodity_error_oob(
+                exc.detail or "Invalid commodity."
             )
+            return HTMLResponse(table + banner)
         ctx = await _fetch_commodities_context()
         _nudge("operations-commodities")
-        return templates.TemplateResponse(
-            request, "_operations_commodities_table.html", ctx,
-        )
+        table = templates.get_template(
+            "_operations_commodities_table.html",
+        ).render({**ctx, "request": request})
+        return HTMLResponse(table + _commodity_error_clear_oob())
 
     @app.get(
         "/operations/commodities/{commodity_id}/edit",
@@ -3007,6 +3334,12 @@ def install_template_routes(
         stations = _ops_rosters_project(station_rows, Station)
         locations = _ops_rosters_project(location_rows, Location)
         commodities = _ops_rosters_project(commodity_rows, Commodity)
+        try:
+            csv_files = _ops_csv_list("waybills")
+            csv_dir = str(_ops_csv_dir("waybills"))
+        except Exception:  # noqa: BLE001
+            csv_files = []
+            csv_dir = ""
         return {
             "waybills": _ops_rosters_project(rows, FreightWaybill),
             "stations": stations,
@@ -3017,6 +3350,8 @@ def install_template_routes(
             "commodity_name_by_id": {
                 c.id: c.name or c.id for c in commodities
             },
+            "csv_files": csv_files,
+            "csv_dir": csv_dir,
         }
 
     @app.get("/operations/waybills", response_class=HTMLResponse)
@@ -3225,6 +3560,201 @@ def install_template_routes(
         ctx = await _fetch_waybills_context()
         return templates.TemplateResponse(
             request, "_operations_waybills_table.html", ctx,
+        )
+
+    # Freight waybill CSV import/export. Columns: id, from_station,
+    # to_station, consignee, shipper, car_type, commodity, route.
+    # Everything except the row id is a human-readable NAME — station
+    # name, location name, commodity name — translated back to ids on
+    # import. ``route`` is pipe-separated; ``*`` stands in for
+    # "anywhere" and off-railroad free text passes through unchanged.
+    # ``assigned_to_car_id`` is NOT exported -- it is dynamic binding
+    # state owned by the day-roll flow. Files live in
+    # ``<profile>/operations/waybills/`` on the server so the user can
+    # edit them in a text editor between export and re-import.
+    _WAYBILL_CSV_COLUMNS = [
+        "id", "from_station", "to_station", "consignee", "shipper",
+        "car_type", "commodity", "route",
+    ]
+
+    @app.post("/operations/waybills/export", response_class=HTMLResponse)
+    async def operations_waybills_export(
+        request: Request, filename: str = Form(...),
+    ) -> Any:
+        import csv  # noqa: PLC0415
+        import io  # noqa: PLC0415
+        from pmri_core.persistence.operations_xml import (  # noqa: PLC0415
+            FreightWaybill,
+        )
+        try:
+            path = _ops_csv_resolve("waybills", filename)
+        except HTTPException as exc:
+            ctx = await _fetch_waybills_context()
+            return templates.TemplateResponse(
+                request, "_operations_waybills_table.html",
+                ctx | {"create_error": f"Export failed: {exc.detail}"},
+                status_code=400,
+            )
+        rows = await _dispatch(
+            handle, type="operations-freight-waybills", method="list",
+        )
+        waybills = _ops_rosters_project(rows, FreightWaybill)
+        station_name_by_id, _ = await _station_name_id_maps()
+        location_name_by_id, _ = await _location_name_id_maps()
+        commodity_name_by_id, _ = await _commodity_name_id_maps()
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(_WAYBILL_CSV_COLUMNS)
+        for w in waybills:
+            route_names = [
+                _translate_to_name(s, station_name_by_id) for s in w.route
+            ]
+            writer.writerow([
+                w.id,
+                _translate_to_name(w.from_station, station_name_by_id),
+                _translate_to_name(w.to_station, station_name_by_id),
+                _translate_to_name(w.consignee, location_name_by_id),
+                _translate_to_name(w.shipper, location_name_by_id),
+                w.car_type,
+                _translate_to_name(w.commodity_id, commodity_name_by_id),
+                "|".join(route_names),
+            ])
+        path.write_text(buf.getvalue(), encoding="utf-8")
+        ctx = await _fetch_waybills_context()
+        return templates.TemplateResponse(
+            request, "_operations_waybills_table.html",
+            ctx | {
+                "create_error": f"Exported {len(waybills)} waybill(s) to {path}",
+            },
+        )
+
+    @app.post("/operations/waybills/import", response_class=HTMLResponse)
+    async def operations_waybills_import(
+        request: Request, filename: str = Form(...),
+    ) -> Any:
+        import csv  # noqa: PLC0415
+        import io  # noqa: PLC0415
+        try:
+            path = _ops_csv_resolve("waybills", filename)
+        except HTTPException as exc:
+            ctx = await _fetch_waybills_context()
+            return templates.TemplateResponse(
+                request, "_operations_waybills_table.html",
+                ctx | {"create_error": f"Import failed: {exc.detail}"},
+                status_code=400,
+            )
+        if not path.exists():
+            ctx = await _fetch_waybills_context()
+            return templates.TemplateResponse(
+                request, "_operations_waybills_table.html",
+                ctx | {
+                    "create_error": (
+                        f"Import failed: {path.name!r} not found in {path.parent}"
+                    ),
+                },
+                status_code=404,
+            )
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            text = path.read_text(encoding="latin-1")
+        reader = csv.DictReader(io.StringIO(text))
+        if "id" not in (reader.fieldnames or []):
+            ctx = await _fetch_waybills_context()
+            return templates.TemplateResponse(
+                request, "_operations_waybills_table.html",
+                ctx | {
+                    "create_error": (
+                        "CSV must have an 'id' column; got "
+                        f"{reader.fieldnames!r}"
+                    ),
+                },
+                status_code=400,
+            )
+
+        existing_rows = await _dispatch(
+            handle, type="operations-freight-waybills", method="list",
+        )
+        existing_by_id = {str(r.get("id") or ""): r for r in existing_rows}
+        _, station_id_by_name = await _station_name_id_maps()
+        _, location_id_by_name = await _location_name_id_maps()
+        _, commodity_id_by_name = await _commodity_name_id_maps()
+
+        imported = 0
+        created = 0
+        updated = 0
+        errors: list[str] = []
+        for i, raw_row in enumerate(reader, start=2):
+            row = {
+                (k or "").strip(): (v or "").strip()
+                for k, v in raw_row.items()
+            }
+            wb_id = row.get("id") or ""
+            if not wb_id:
+                errors.append(f"row {i}: missing id, skipped")
+                continue
+            payload = dict(existing_by_id.get(wb_id, {}))
+            payload["id"] = wb_id
+            if "from_station" in row:
+                payload["fromStation"] = _translate_from_name(
+                    row["from_station"], station_id_by_name,
+                )
+            if "to_station" in row:
+                payload["toStation"] = _translate_from_name(
+                    row["to_station"], station_id_by_name,
+                )
+            if "consignee" in row:
+                payload["consignee"] = _translate_from_name(
+                    row["consignee"], location_id_by_name,
+                )
+            if "shipper" in row:
+                payload["shipper"] = _translate_from_name(
+                    row["shipper"], location_id_by_name,
+                )
+            if "car_type" in row:
+                payload["carType"] = row["car_type"]
+            # Accept both 'commodity' (new) and 'commodity_id' (legacy
+            # CSVs) so the rollover is forgiving.
+            if "commodity" in row:
+                payload["commodityId"] = _translate_from_name(
+                    row["commodity"], commodity_id_by_name,
+                )
+            elif "commodity_id" in row:
+                payload["commodityId"] = _translate_from_name(
+                    row["commodity_id"], commodity_id_by_name,
+                )
+            if "route" in row:
+                route_parts = [
+                    _translate_from_name(s.strip(), station_id_by_name)
+                    for s in row["route"].split("|")
+                    if s.strip()
+                ]
+                payload["route"] = route_parts
+            try:
+                await _dispatch(
+                    handle, type="operations-freight-waybills",
+                    method="put", data=payload,
+                )
+            except HTTPException as exc:
+                errors.append(f"row {i} ({wb_id!r}): {exc.detail}")
+                continue
+            if wb_id in existing_by_id:
+                updated += 1
+            else:
+                created += 1
+            imported += 1
+
+        _nudge("operations-freight-waybills")
+        ctx = await _fetch_waybills_context()
+        parts = [
+            f"Imported {imported} waybill(s) from {path}: "
+            f"{created} created, {updated} updated."
+        ]
+        if errors:
+            parts.append(" " + "; ".join(errors))
+        return templates.TemplateResponse(
+            request, "_operations_waybills_table.html",
+            ctx | {"create_error": "".join(parts)},
         )
 
     # ---- empty car bill templates ----

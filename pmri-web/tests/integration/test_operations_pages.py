@@ -1400,26 +1400,43 @@ def test_cars_table_triggers_on_nudge_not_polling(
 
 
 def test_car_edit_round_trip(tmp_path: pathlib.Path) -> None:
-    """Click Edit → form row; Save → updated display row."""
+    """Click Edit → form row; Save → updated display row. Inline
+    edit is the fast path for Load + Location only (Phase B
+    feedback); road/number/type/length/weights/home station are
+    editable on the Details page and must survive an inline Save."""
     handle = _web_with_ops(tmp_path)
     with TestClient(handle.app) as tc:
+        tc.post("/operations/stations/create", data={
+            "id": "oak", "name": "Oakland",
+        })
+        tc.post("/operations/locations/create", data={
+            "id": "yard-a", "name": "Oakland Yard",
+            "kind": "yard", "stationId": "oak",
+        })
         tc.post("/operations/cars/create", data={
             "id": "c1", "roadName": "SP", "roadNumber": "100",
+            "locationId": "yard-a",
         })
         r = tc.get("/operations/cars/c1/edit")
         r.raise_for_status()
         assert "operations-edit-row" in r.text
-        assert 'value="SP"' in r.text
-        # Update: change road + number.
+        # Inline edit exposes load + location only; road/number are
+        # displayed read-only.
+        assert 'name="load"' in r.text
+        assert 'name="locationId"' in r.text
+        assert 'name="roadName"' not in r.text
+        assert 'name="roadNumber"' not in r.text
+        # Update: flip load + location via the inline fast-path.
+        # Road/number stay at their original values.
         r = tc.post("/operations/cars/c1/update", data={
-            "id": "c1", "roadName": "UP", "roadNumber": "844",
+            "id": "c1", "load": "F", "locationId": "yard-a",
         })
         r.raise_for_status()
-        # Response is the fresh display row with the new values.
         body = r.text
         assert 'data-car="c1"' in body
-        assert "UP" in body
-        assert "844" in body
+        assert "SP" in body
+        assert "100" in body
+        assert "F" in body
         # And the edit affordances are back, not the form fields.
         assert "operations-edit-row" not in body
 
@@ -2792,3 +2809,377 @@ def test_car_details_page_accepts_allow_any(tmp_path: pathlib.Path) -> None:
         r.raise_for_status()
     assert 'name="allowAnyCommodity" value="true"' in r.text
     assert "checked" in r.text
+
+
+# ----- Phase B feedback: inline edit preserves Details fields -----------
+
+
+def test_cars_inline_edit_preserves_details_fields(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Inline Edit is the fast path for Load + Location only. All
+    other car attributes (road/number/type/length, home_station,
+    allow_any_commodity, allowed_commodities, weights) must be
+    preserved across an inline Save so bulk status changes can't
+    silently clobber details."""
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/stations/create", data={
+            "id": "oak", "name": "Oakland",
+        })
+        tc.post("/operations/stations/create", data={
+            "id": "sac", "name": "Sacramento",
+        })
+        tc.post("/operations/commodities/create", data={
+            "id": "lumber", "name": "Lumber",
+        })
+        tc.post("/operations/locations/create", data={
+            "id": "loc-a", "name": "Yard A", "kind": "yard",
+            "stationId": "oak",
+        })
+        tc.post("/operations/locations/create", data={
+            "id": "loc-b", "name": "Yard B", "kind": "yard",
+            "stationId": "sac",
+        })
+        tc.post("/operations/cars/create", data={
+            "id": "c1", "roadName": "SP", "roadNumber": "4449",
+            "type": "boxcar", "length": "40",
+        })
+        tc.post("/operations/cars/c1/details/save", data={
+            "roadName": "SP", "roadNumber": "4449",
+            "type": "boxcar", "length": "40",
+            "load": "E", "locationId": "loc-a",
+            "homeStation": "oak",
+            "emptyWeightLbs": "30000", "loadedWeightLbs": "80000",
+            "allowedCommodities": ["lumber"],
+        })
+        r = tc.post("/operations/cars/c1/update", data={
+            "id": "c1", "load": "F", "locationId": "loc-b",
+        })
+        r.raise_for_status()
+        r = tc.get("/operations/cars/c1/details")
+        r.raise_for_status()
+    body = r.text
+    assert 'value="4449"' in body
+    assert 'value="40"' in body
+    assert 'value="30000"' in body
+    assert 'value="80000"' in body
+    assert 'value="oak"' in body
+    assert 'value="F"' in body
+    assert 'value="loc-b" selected' in body
+    assert "lumber" in body
+
+
+def test_cars_inline_cancel_renders_location_name(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Pressing Cancel on an inline-edit row renders the row with
+    the location NAME, not the raw id."""
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/stations/create", data={
+            "id": "oak", "name": "Oakland",
+        })
+        tc.post("/operations/locations/create", data={
+            "id": "yard-a", "name": "Oakland Yard",
+            "kind": "yard", "stationId": "oak",
+        })
+        tc.post("/operations/cars/create", data={
+            "id": "c1", "locationId": "yard-a",
+        })
+        r = tc.get("/operations/cars/c1/row")
+        r.raise_for_status()
+    assert "Oakland Yard" in r.text
+
+
+def test_cars_inline_save_renders_location_name(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Pressing Save on an inline-edit row renders the row with
+    the location NAME, not the raw id."""
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/stations/create", data={
+            "id": "oak", "name": "Oakland",
+        })
+        tc.post("/operations/locations/create", data={
+            "id": "yard-a", "name": "Oakland Yard",
+            "kind": "yard", "stationId": "oak",
+        })
+        tc.post("/operations/cars/create", data={
+            "id": "c1", "locationId": "yard-a",
+        })
+        r = tc.post("/operations/cars/c1/update", data={
+            "id": "c1", "load": "F", "locationId": "yard-a",
+        })
+        r.raise_for_status()
+    assert "Oakland Yard" in r.text
+
+
+# ----- Phase B feedback: car CSV import/export --------------------------
+
+
+def test_cars_export_csv_writes_to_profile_operations_dir(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Export writes to ``<profile>/operations/cars/<filename>`` on
+    the server so the user can edit it outside the browser. The CSV
+    includes car_type and translates commodity IDs to names."""
+    handle = _web_with_ops(tmp_path)
+    profile = handle.server.ctx._operations_store.profile
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/commodities/create", data={
+            "id": "lmbr", "name": "Lumber",
+        })
+        tc.post("/operations/commodities/create", data={
+            "id": "grn", "name": "Grain",
+        })
+        tc.post("/operations/cars/create", data={
+            "id": "c1", "roadName": "SP", "roadNumber": "4449",
+            "type": "boxcar", "length": "40",
+        })
+        tc.post("/operations/cars/c1/details/save", data={
+            "roadName": "SP", "roadNumber": "4449",
+            "type": "boxcar", "length": "40",
+            "emptyWeightLbs": "30000", "loadedWeightLbs": "80000",
+            "allowedCommodities": ["lmbr", "grn"],
+        })
+        r = tc.post(
+            "/operations/cars/export", data={"filename": "cars.csv"},
+        )
+        r.raise_for_status()
+    out_path = profile.operations_dir / "cars" / "cars.csv"
+    assert out_path.exists()
+    body = out_path.read_text(encoding="utf-8")
+    assert body.splitlines()[0] == (
+        "car_id,road_number,road_name,car_type,length,empty_weight,"
+        "loaded_weight,commodities"
+    )
+    # Commodity IDs lmbr/grn are translated to display names.
+    assert "c1,4449,SP,boxcar,40,30000,80000,Lumber|Grain" in body
+    assert "Exported 1 car" in r.text
+    assert str(out_path) in r.text
+
+
+def test_cars_import_csv_reads_from_profile_operations_dir(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Import reads from ``<profile>/operations/cars/<filename>``;
+    merges CSV columns onto existing cars (preserving Details-only
+    fields not in the CSV) and creates new rows for unknown ids.
+    Commodity *names* in the CSV are resolved back to ids."""
+    handle = _web_with_ops(tmp_path)
+    profile = handle.server.ctx._operations_store.profile
+    csv_dir = profile.operations_dir / "cars"
+    csv_dir.mkdir(parents=True, exist_ok=True)
+    (csv_dir / "fleet.csv").write_text(
+        "car_id,road_number,road_name,car_type,length,empty_weight,"
+        "loaded_weight,commodities\n"
+        "c1,1234,SP,tankcar,50,32000,90000,Lumber|Grain\n"
+        "c2,9999,UP,boxcar,40,,,\n",
+        encoding="utf-8",
+    )
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/stations/create", data={
+            "id": "oak", "name": "Oakland",
+        })
+        tc.post("/operations/commodities/create", data={
+            "id": "lmbr", "name": "Lumber",
+        })
+        tc.post("/operations/commodities/create", data={
+            "id": "grn", "name": "Grain",
+        })
+        tc.post("/operations/cars/create", data={
+            "id": "c1", "roadName": "ATSF",
+        })
+        tc.post("/operations/cars/c1/details/save", data={
+            "roadName": "ATSF", "homeStation": "oak",
+        })
+        r = tc.post(
+            "/operations/cars/import", data={"filename": "fleet.csv"},
+        )
+        r.raise_for_status()
+        import_body = r.text
+        r = tc.get("/operations/cars/c1/details")
+        r.raise_for_status()
+    body = r.text
+    assert "Imported 2 car" in import_body
+    assert 'value="1234"' in body
+    assert 'value="50"' in body
+    assert 'value="32000"' in body
+    assert 'value="90000"' in body
+    assert 'value="oak"' in body  # home_station preserved
+    # The commodity *ids* should be back in the allowed_commodities,
+    # not the display names.
+    assert 'value="lmbr"' in body
+    assert 'value="grn"' in body
+    # Car type landed from the CSV.
+    assert 'value="tankcar" selected' in body or '"tankcar"' in body
+
+
+def test_cars_page_lists_existing_csv_files(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Cars page populates the import dropdown from
+    ``<profile>/operations/cars/*.csv`` so users can pick without
+    typing."""
+    handle = _web_with_ops(tmp_path)
+    profile = handle.server.ctx._operations_store.profile
+    csv_dir = profile.operations_dir / "cars"
+    csv_dir.mkdir(parents=True, exist_ok=True)
+    (csv_dir / "fleet-a.csv").write_text("car_id\n", encoding="utf-8")
+    (csv_dir / "fleet-b.csv").write_text("car_id\n", encoding="utf-8")
+    with TestClient(handle.app) as tc:
+        r = tc.get("/operations/cars")
+        r.raise_for_status()
+    assert "fleet-a.csv" in r.text
+    assert "fleet-b.csv" in r.text
+
+
+def test_cars_import_csv_rejects_traversal_filename(
+    tmp_path: pathlib.Path,
+) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        r = tc.post(
+            "/operations/cars/import",
+            data={"filename": "../etc/passwd"},
+        )
+    assert r.status_code == 400
+    assert "invalid filename" in r.text.lower()
+
+
+def test_cars_import_csv_missing_file_is_404(
+    tmp_path: pathlib.Path,
+) -> None:
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        r = tc.post(
+            "/operations/cars/import",
+            data={"filename": "does-not-exist.csv"},
+        )
+    assert r.status_code == 404
+    assert "not found" in r.text.lower()
+
+
+# ----- Phase B feedback: waybill CSV import/export ----------------------
+
+
+def test_waybills_export_csv_writes_to_profile_operations_dir(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Export translates every cross-record field (station, location,
+    commodity, route) from id to display name. Row id stays as the id."""
+    handle = _web_with_ops(tmp_path)
+    profile = handle.server.ctx._operations_store.profile
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/stations/create", data={
+            "id": "oak", "name": "Oakland",
+        })
+        tc.post("/operations/stations/create", data={
+            "id": "sac", "name": "Sacramento",
+        })
+        tc.post("/operations/locations/create", data={
+            "id": "sawmill", "name": "Weyerhauser Mill",
+            "kind": "spur", "stationId": "oak",
+        })
+        tc.post("/operations/locations/create", data={
+            "id": "depot", "name": "Depot Spur",
+            "kind": "spur", "stationId": "sac",
+        })
+        tc.post("/operations/commodities/create", data={
+            "id": "lmbr", "name": "Lumber",
+        })
+        tc.post("/operations/waybills/create", data={
+            "id": "wb-1", "fromStation": "oak", "toStation": "sac",
+            "carType": "boxcar", "commodityId": "lmbr",
+        })
+        tc.post("/operations/waybills/wb-1/save", data={
+            "id": "wb-1",
+            "fromStation": "oak", "toStation": "sac",
+            "shipper": "sawmill", "consignee": "depot",
+            "carType": "boxcar", "commodityId": "lmbr",
+            "route": ["oak", "sac"],
+        })
+        r = tc.post(
+            "/operations/waybills/export",
+            data={"filename": "waybills.csv"},
+        )
+        r.raise_for_status()
+    out_path = profile.operations_dir / "waybills" / "waybills.csv"
+    assert out_path.exists()
+    body = out_path.read_text(encoding="utf-8")
+    assert body.splitlines()[0] == (
+        "id,from_station,to_station,consignee,shipper,"
+        "car_type,commodity,route"
+    )
+    # Row id ("wb-1") kept as-is; stations/locations/commodity/route
+    # all translated to display names.
+    assert (
+        "wb-1,Oakland,Sacramento,Depot Spur,Weyerhauser Mill,"
+        "boxcar,Lumber,Oakland|Sacramento"
+    ) in body
+    assert str(out_path) in r.text
+
+
+def test_waybills_import_csv_round_trip_via_profile_dir(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Import resolves station / location / commodity names back to
+    their ids, and the exported round-trip reproduces the same names."""
+    handle = _web_with_ops(tmp_path)
+    profile = handle.server.ctx._operations_store.profile
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/stations/create", data={
+            "id": "a1", "name": "Alpha",
+        })
+        tc.post("/operations/stations/create", data={
+            "id": "b2", "name": "Bravo",
+        })
+        tc.post("/operations/commodities/create", data={
+            "id": "lmbr", "name": "Lumber",
+        })
+        csv_dir = profile.operations_dir / "waybills"
+        csv_dir.mkdir(parents=True, exist_ok=True)
+        (csv_dir / "library.csv").write_text(
+            "id,from_station,to_station,consignee,shipper,"
+            "car_type,commodity,route\n"
+            "wb-1,Alpha,Bravo,,,boxcar,Lumber,Alpha|Bravo\n"
+            "wb-2,*,Bravo,,,tankcar,,*|Bravo\n",
+            encoding="utf-8",
+        )
+        r = tc.post(
+            "/operations/waybills/import",
+            data={"filename": "library.csv"},
+        )
+        r.raise_for_status()
+        assert "Imported 2 waybill" in r.text
+        r = tc.post(
+            "/operations/waybills/export",
+            data={"filename": "round-trip.csv"},
+        )
+        r.raise_for_status()
+    out_path = profile.operations_dir / "waybills" / "round-trip.csv"
+    body = out_path.read_text(encoding="utf-8")
+    assert "wb-1,Alpha,Bravo,,,boxcar,Lumber,Alpha|Bravo" in body
+    # "*" and any free text passes through unchanged.
+    assert "wb-2,*,Bravo,,,tankcar,,*|Bravo" in body
+
+
+# ----- Phase B feedback: duplicate commodity id surfaces as banner ------
+
+
+def test_commodity_duplicate_id_renders_oob_banner(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The duplicate-id error is swapped OOB into a dedicated banner
+    so a subsequent ``operations-commodities`` nudge-driven table
+    refresh can't wipe it from the DOM."""
+    handle = _web_with_ops(tmp_path)
+    with TestClient(handle.app) as tc:
+        tc.post("/operations/commodities/create", data={"id": "c1"})
+        r = tc.post("/operations/commodities/create", data={"id": "c1"})
+    body = r.text
+    assert "already exists" in body
+    assert 'id="operations-commodities-create-error"' in body
+    assert 'hx-swap-oob="outerHTML"' in body

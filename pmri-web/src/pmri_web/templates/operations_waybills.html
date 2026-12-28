@@ -64,6 +64,48 @@
 </div>
 
 <div class="card">
+  <h3>CSV import / export</h3>
+  <p class="muted small" style="margin-top:-0.4rem">
+    Bulk edit the waybill library
+    (<code>id, from_station, to_station, consignee, shipper, car_type,
+    commodity, route</code>). All fields except the row <code>id</code>
+    use display <strong>names</strong> — station names, location names,
+    commodity names. Stations also accept free text (for
+    off-railroad) or empty. Route is <code>|</code>-separated; use
+    <code>*</code> for anywhere. Files live in
+    <code>{{ csv_dir or "&lt;profile&gt;/operations/waybills/" }}</code>
+    on the server. Dynamic binding
+    (<code>assigned_to_car_id</code>) is preserved for existing rows
+    and never exported.
+  </p>
+  <div class="row" style="gap:1rem; align-items:flex-start; flex-wrap:wrap">
+    <form hx-post="/operations/waybills/export"
+          hx-target="#operations-waybills-table" hx-swap="outerHTML"
+          class="row" style="gap:0.4rem; align-items:baseline">
+      <label>Export to
+        <input type="text" name="filename" value="waybills.csv"
+               required pattern="[A-Za-z0-9_.\-]+"
+               style="width:12em" /></label>
+      <button type="submit">Save CSV</button>
+    </form>
+    <form hx-post="/operations/waybills/import"
+          hx-target="#operations-waybills-table" hx-swap="outerHTML"
+          class="row" style="gap:0.4rem; align-items:baseline">
+      <label>Import from
+        <select name="filename" required style="width:14em">
+          {% if not csv_files %}
+          <option value="">(no CSV files in folder)</option>
+          {% endif %}
+          {% for f in (csv_files or []) %}
+          <option value="{{ f }}">{{ f }}</option>
+          {% endfor %}
+        </select></label>
+      <button type="submit" {% if not csv_files %}disabled{% endif %}>Load CSV</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
   {% include "_operations_waybills_table.html" %}
 </div>
 {% endblock %}
